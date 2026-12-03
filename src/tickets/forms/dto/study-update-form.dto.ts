@@ -7,6 +7,7 @@ import {
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsInt,
   IsObject,
@@ -25,12 +26,15 @@ import {
   StudyFormPanelItemDto,
 } from './study-create-form.dto';
 
+const MAX_PRICE_CHANGES = 200;
+
 const isProvided = (_dto: object, value: unknown) => value !== undefined;
 
 /**
  * Same fields as UpdateStudyDto (built from CreateStudyDto so Swagger sees
- * them). Only the fields sent change; lists (prices, references, children)
- * are replaced whole.
+ * them). Only the fields sent change. Prices change per price sheet
+ * (`priceChanges` / `removedPriceSheetIds`); references and children are
+ * replaced whole.
  */
 export class StudyUpdateFormDto extends PartialType(
   OmitType(CreateStudyDto, [
@@ -57,7 +61,10 @@ export class StudyUpdateFormDto extends PartialType(
   @IsOptional()
   @IsObject()
   baseVersions?: Partial<
-    Record<'studyPrices' | 'referenceValues' | 'panelItems', string>
+    Record<
+      'studyPrices' | 'priceChanges' | 'referenceValues' | 'panelItems',
+      string
+    >
   >;
 
   /** Section and sample type can change but not be cleared. */
@@ -83,13 +90,37 @@ export class StudyUpdateFormDto extends PartialType(
   @Min(1)
   techniqueId?: number | null;
 
-  /** Reemplaza todos los precios: un tarifario que no venga pierde su precio. */
-  @ApiPropertyOptional({ type: () => [StudyPriceDto] })
+  /**
+   * Obsoleto (solo solicitudes guardadas antes de `priceChanges`): reemplaza
+   * todos los precios; un tarifario que no venga pierde su precio.
+   */
+  @ApiPropertyOptional({ type: () => [StudyPriceDto], deprecated: true })
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => StudyPriceDto)
   studyPrices?: StudyPriceDto[];
+
+  /** Solo los tarifarios cuyo precio se agrega o cambia; los demás no se tocan. */
+  @ApiPropertyOptional({ type: () => [StudyPriceDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_PRICE_CHANGES)
+  @ArrayUnique((price: StudyPriceDto) => price.priceSheetId, {
+    message: 'priceChanges no debe repetir tarifarios',
+  })
+  @ValidateNested({ each: true })
+  @Type(() => StudyPriceDto)
+  priceChanges?: StudyPriceDto[];
+
+  /** Tarifarios de los que se quita el precio del estudio. */
+  @ApiPropertyOptional({ type: [String], format: 'uuid' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_PRICE_CHANGES)
+  @ArrayUnique({ message: 'removedPriceSheetIds no debe repetir tarifarios' })
+  @IsUUID('all', { each: true })
+  removedPriceSheetIds?: string[];
 
   /** Reemplaza los hijos del perfil. */
   @ApiPropertyOptional({ type: () => [StudyFormPanelItemDto] })

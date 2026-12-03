@@ -11971,7 +11971,6 @@
           }
         },
         "required": [
-          "placement",
           "imageUrl",
           "mobileImageUrl",
           "branchId"
@@ -13925,9 +13924,25 @@
             "minimum": 1
           },
           "studyPrices": {
+            "deprecated": true,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StudyPriceDto"
+            }
+          },
+          "priceChanges": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyPriceDto"
+            }
+          },
+          "removedPriceSheetIds": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "panelItems": {
