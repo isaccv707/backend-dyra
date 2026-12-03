@@ -22,7 +22,7 @@ const isSet = (_dto: object, value: unknown) =>
 export class CreateBannerDto {
   @IsOptional()
   @IsEnum(BannerPlacement)
-  placement: BannerPlacement;
+  placement?: BannerPlacement;
 
   @IsUrl()
   imageUrl: string;
