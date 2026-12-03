@@ -44,21 +44,59 @@ export class StudyPriceService {
           priceSheetId: { notIn: prices.map((p) => p.priceSheetId) },
         },
       });
-      for (const p of prices) {
-        const values = {
-          price: new Prisma.Decimal(p.price),
-          showPrice: p.showPrice ?? true,
-        };
-        await db.studyOnPriceSheet.upsert({
-          where: {
-            studyId_priceSheetId: { studyId, priceSheetId: p.priceSheetId },
-          },
-          update: values,
-          create: { ...values, studyId, priceSheetId: p.priceSheetId },
-        });
-      }
+      await this.upsertPrices(studyId, prices, db);
     } catch (error) {
       handleStudyDbErrors(error);
+    }
+  }
+
+  /**
+   * Changes only the given price sheets: upserts `prices`, removes
+   * `removedPriceSheetIds`; every other sheet keeps its price.
+   */
+  async applyPriceChanges(
+    studyId: string,
+    prices: StudyPriceDto[],
+    removedPriceSheetIds: string[],
+    user: BranchScopedUser,
+    db: StudyDb = this.prisma,
+  ) {
+    const study = await this.validation.findAccessibleStudy(studyId, user, db);
+    await this.validation.assertPriceSheetsBelongToBranch(
+      [...prices.map((p) => p.priceSheetId), ...removedPriceSheetIds],
+      study.branchId,
+      db,
+    );
+
+    try {
+      if (removedPriceSheetIds.length) {
+        await db.studyOnPriceSheet.deleteMany({
+          where: { studyId, priceSheetId: { in: removedPriceSheetIds } },
+        });
+      }
+      await this.upsertPrices(studyId, prices, db);
+    } catch (error) {
+      handleStudyDbErrors(error);
+    }
+  }
+
+  private async upsertPrices(
+    studyId: string,
+    prices: StudyPriceDto[],
+    db: StudyDb,
+  ) {
+    for (const p of prices) {
+      const values = {
+        price: new Prisma.Decimal(p.price),
+        showPrice: p.showPrice ?? true,
+      };
+      await db.studyOnPriceSheet.upsert({
+        where: {
+          studyId_priceSheetId: { studyId, priceSheetId: p.priceSheetId },
+        },
+        update: values,
+        create: { ...values, studyId, priceSheetId: p.priceSheetId },
+      });
     }
   }
 
