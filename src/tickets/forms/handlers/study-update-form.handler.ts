@@ -35,6 +35,8 @@ function splitForm(data: StudyUpdateFormDto) {
   const {
     studyId,
     studyPrices,
+    priceChanges,
+    removedPriceSheetIds,
     panelItems,
     baseVersions: _baseVersions,
     ...changes
@@ -42,14 +44,26 @@ function splitForm(data: StudyUpdateFormDto) {
   return {
     studyId,
     studyPrices,
+    priceChanges,
+    removedPriceSheetIds,
     panelItems,
     changes: defined(changes) as UpdateStudyDto,
   };
 }
 
-/** Lists the request replaces whole: they need a base version (see below). */
+/** Price sheets a per-sheet price request touches (changed, added or removed). */
+const affectedPriceSheets = (data: StudyUpdateFormDto) => [
+  ...(data.priceChanges ?? []).map((p) => p.priceSheetId),
+  ...(data.removedPriceSheetIds ?? []),
+];
+
+/**
+ * Lists the request changes: they need a base version (see below).
+ * `priceChanges` covers only the price sheets the request touches.
+ */
 const REPLACED_LISTS = [
   'studyPrices',
+  'priceChanges',
   'referenceValues',
   'panelItems',
 ] as const;
@@ -57,6 +71,7 @@ type ReplacedList = (typeof REPLACED_LISTS)[number];
 
 const LIST_LABELS: Record<ReplacedList, string> = {
   studyPrices: 'los precios',
+  priceChanges: 'los precios',
   referenceValues: 'los valores de referencia',
   panelItems: 'los estudios del perfil',
 };
@@ -73,6 +88,7 @@ async function listVersions(
   db: TicketFormDb,
   studyId: string,
   lists: ReplacedList[],
+  affectedSheets: string[] = [],
 ): Promise<Partial<Record<ReplacedList, string>>> {
   if (!lists.length) return {};
   const study = await db.study.findUniqueOrThrow({
@@ -99,6 +115,9 @@ async function listVersions(
   });
   const source: Record<ReplacedList, unknown> = {
     studyPrices: study.priceSheets,
+    priceChanges: study.priceSheets.filter((p) =>
+      affectedSheets.includes(p.priceSheetId),
+    ),
     referenceValues: study.referenceValues,
     panelItems: study.panelItems,
   };
@@ -108,7 +127,11 @@ async function listVersions(
 }
 
 const replacedLists = (data: StudyUpdateFormDto) =>
-  REPLACED_LISTS.filter((list) => data[list] !== undefined);
+  REPLACED_LISTS.filter((list) =>
+    list === 'priceChanges'
+      ? affectedPriceSheets(data).length > 0
+      : data[list] !== undefined,
+  );
 
 @Injectable()
 export class StudyUpdateFormHandler implements TicketFormHandler<
@@ -136,7 +159,14 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
       ),
       // Saving the request (create or edit) takes the current lists as base.
       ...(lists.length && {
-        data: { baseVersions: await listVersions(db, data.studyId, lists) },
+        data: {
+          baseVersions: await listVersions(
+            db,
+            data.studyId,
+            lists,
+            affectedPriceSheets(data),
+          ),
+        },
       }),
     };
   }
@@ -147,13 +177,25 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
     db: TicketFormDb,
   ) {
     const { studyId, studyPrices, panelItems, changes } = splitForm(data);
+    const affected = affectedPriceSheets(data);
     if (
       !Object.keys(changes).length &&
       studyPrices === undefined &&
+      !affected.length &&
       panelItems === undefined
     ) {
       throw new BadRequestException(
         'form: indica al menos un dato a actualizar',
+      );
+    }
+    if (studyPrices !== undefined && affected.length) {
+      throw new BadRequestException(
+        'form.studyPrices: no se combina con priceChanges ni removedPriceSheetIds',
+      );
+    }
+    if (new Set(affected).size !== affected.length) {
+      throw new BadRequestException(
+        'form.removedPriceSheetIds: un tarifario no puede cambiar y quitarse a la vez',
       );
     }
 
@@ -173,9 +215,13 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
 
     const isPanel = changes.isPanel ?? current.isPanel;
     assertPanelItemsAllowed(isPanel, panelItems);
-    if (studyPrices) {
+    const priceSheetIds = [
+      ...(studyPrices ?? []).map((p) => p.priceSheetId),
+      ...affected,
+    ];
+    if (priceSheetIds.length) {
       await this.studies.assertPriceSheetsBelongToBranch(
-        studyPrices.map((p) => p.priceSheetId),
+        priceSheetIds,
         current.branchId,
         db,
       );
@@ -199,7 +245,12 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
   ) {
     const base = data.baseVersions ?? {};
     const lists = replacedLists(data).filter((list) => base[list]);
-    const current = await listVersions(tx, data.studyId, lists);
+    const current = await listVersions(
+      tx,
+      data.studyId,
+      lists,
+      affectedPriceSheets(data),
+    );
     const changed = lists.filter((list) => current[list] !== base[list]);
     if (changed.length) {
       throw new ConflictException(
@@ -216,7 +267,15 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
   ): Promise<TicketFormApplyResult> {
     await this.assertValid(data, context, tx);
     await this.assertListsUnchanged(data, tx);
-    const { studyId, studyPrices, panelItems, changes } = splitForm(data);
+    const {
+      studyId,
+      studyPrices,
+      priceChanges,
+      removedPriceSheetIds,
+      panelItems,
+      changes,
+    } = splitForm(data);
+    const affected = affectedPriceSheets(data);
     const { newStudies, ...identity } = applyData;
     assertIdentitiesMatch(panelItems, newStudies);
 
@@ -259,6 +318,15 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
     if (studyPrices) {
       await this.studies.replacePrices(studyId, studyPrices, context.actor, tx);
     }
+    if (affected.length) {
+      await this.studies.applyPriceChanges(
+        studyId,
+        priceChanges ?? [],
+        removedPriceSheetIds ?? [],
+        context.actor,
+        tx,
+      );
+    }
 
     let created: { id: string; code: string; name: string }[] = [];
     if (panelItems?.length) {
@@ -297,6 +365,12 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
             ),
           ),
           ...(studyPrices && { studyPrices: before.priceSheets }),
+          // Only the price sheets the request touched.
+          ...(affected.length && {
+            studyPrices: before.priceSheets.filter((p) =>
+              affected.includes(p.priceSheetId),
+            ),
+          }),
           ...(panelItems && {
             panelItems: before.panelItems.map((item) => item.childId),
           }),
@@ -304,6 +378,8 @@ export class StudyUpdateFormHandler implements TicketFormHandler<
         after: toJson({
           ...fields,
           ...(studyPrices && { studyPrices }),
+          ...(priceChanges && { priceChanges }),
+          ...(removedPriceSheetIds && { removedPriceSheetIds }),
           ...(panelItems && { panelItems }),
         }),
         createdChildren: created,

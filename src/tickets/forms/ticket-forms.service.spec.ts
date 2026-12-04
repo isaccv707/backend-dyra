@@ -22,6 +22,7 @@ process.env.TICKET_SECRET_KEY = Buffer.alloc(32, 1).toString('base64');
 const BRANCH_ID = '11111111-1111-4111-8111-111111111111';
 const SERVICE_ID = '22222222-2222-4222-8222-222222222222';
 const SHEET_ID = '33333333-3333-4333-8333-333333333333';
+const OTHER_SHEET_ID = '77777777-7777-4777-8777-777777777777';
 const STUDY_ID = '44444444-4444-4444-8444-444444444444';
 const CHILD_ID = '55555555-5555-4555-8555-555555555555';
 const ROLE_ID = '66666666-6666-4666-8666-666666666666';
@@ -46,7 +47,8 @@ describe('TicketFormsService', () => {
     | 'create'
     | 'update'
     | 'setPanelItems'
-    | 'replacePrices',
+    | 'replacePrices'
+    | 'applyPriceChanges',
     jest.Mock
   >;
   let customers: Record<
@@ -137,6 +139,7 @@ describe('TicketFormsService', () => {
       update: jest.fn(),
       setPanelItems: jest.fn().mockResolvedValue([]),
       replacePrices: jest.fn().mockResolvedValue(undefined),
+      applyPriceChanges: jest.fn().mockResolvedValue(undefined),
     };
     customers = {
       prepareCreate: jest.fn().mockResolvedValue({}),
@@ -416,6 +419,71 @@ describe('TicketFormsService', () => {
       const base = parsed.data.baseVersions as Record<string, string>;
       expect(Object.keys(base)).toEqual(['studyPrices']);
       expect(base.studyPrices).toMatch(/^[0-9a-f]{16}$/);
+    });
+
+    it('STUDY_UPDATE con priceChanges versiona solo los tarifarios que toca', async () => {
+      studies.assertUpdatable.mockResolvedValue({
+        id: STUDY_ID,
+        branchId: BRANCH_ID,
+        isPanel: false,
+        code: 'GLU',
+        name: 'Glucosa',
+      });
+      const otherSheet = {
+        priceSheetId: OTHER_SHEET_ID,
+        price: '80',
+        showPrice: true,
+      };
+      const study = (other: typeof otherSheet) => ({
+        priceSheets: [
+          { priceSheetId: SHEET_ID, price: '100', showPrice: true },
+          other,
+        ],
+        referenceValues: [],
+        panelItems: [],
+      });
+      const form = {
+        studyId: STUDY_ID,
+        priceChanges: [{ priceSheetId: SHEET_ID, price: 150 }],
+      };
+
+      prisma.study.findUniqueOrThrow.mockResolvedValue(study(otherSheet));
+      const first = await service.parse('STUDY_UPDATE', form, context);
+      prisma.study.findUniqueOrThrow.mockResolvedValue(
+        study({ ...otherSheet, price: '95' }),
+      );
+      const second = await service.parse('STUDY_UPDATE', form, context);
+
+      const base = first.data.baseVersions as Record<string, string>;
+      expect(Object.keys(base)).toEqual(['priceChanges']);
+      // Another sheet changing does not alter the version.
+      expect(second.data.baseVersions).toEqual(base);
+      expect(studies.assertPriceSheetsBelongToBranch).toHaveBeenCalledWith(
+        [SHEET_ID],
+        BRANCH_ID,
+        expect.anything(),
+      );
+    });
+
+    it('STUDY_UPDATE rechaza un tarifario que cambia y se quita a la vez', async () => {
+      studies.assertUpdatable.mockResolvedValue({
+        id: STUDY_ID,
+        branchId: BRANCH_ID,
+        isPanel: false,
+        code: 'GLU',
+        name: 'Glucosa',
+      });
+      await expect(
+        service.parse(
+          'STUDY_UPDATE',
+          {
+            studyId: STUDY_ID,
+            priceChanges: [{ priceSheetId: SHEET_ID, price: 150 }],
+            removedPriceSheetIds: [SHEET_ID],
+          },
+          context,
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
 
     describe('REFERENCE_VALUES_UPDATE', () => {
@@ -848,6 +916,58 @@ describe('TicketFormsService', () => {
         before: { isPanel: true, units: null, panelItems: [CHILD_ID] },
         after: { isPanel: false, units: 'mg/dL', panelItems: [] },
       });
+    });
+
+    it('STUDY_UPDATE con priceChanges cambia solo esos tarifarios', async () => {
+      const current = {
+        id: STUDY_ID,
+        branchId: BRANCH_ID,
+        isPanel: false,
+        code: 'GLU',
+        name: 'Glucosa',
+      };
+      studies.assertUpdatable.mockResolvedValue(current);
+      prisma.study.findUniqueOrThrow.mockResolvedValue({
+        ...current,
+        priceSheets: [
+          { priceSheetId: SHEET_ID, price: '100', showPrice: true },
+          { priceSheetId: OTHER_SHEET_ID, price: '80', showPrice: true },
+        ],
+        referenceValues: [],
+        panelItems: [],
+      });
+
+      const applied = await service.apply(
+        'STUDY_UPDATE',
+        {
+          studyId: STUDY_ID,
+          priceChanges: [{ priceSheetId: SHEET_ID, price: 150 }],
+        },
+        {},
+        context,
+        prisma as never,
+      );
+
+      expect(studies.replacePrices).not.toHaveBeenCalled();
+      expect(studies.applyPriceChanges).toHaveBeenCalledWith(
+        STUDY_ID,
+        [expect.objectContaining({ priceSheetId: SHEET_ID, price: 150 })],
+        [],
+        actor,
+        prisma,
+      );
+      expect(applied.result).toMatchObject({
+        before: {
+          studyPrices: [
+            { priceSheetId: SHEET_ID, price: '100', showPrice: true },
+          ],
+        },
+        after: { priceChanges: [{ priceSheetId: SHEET_ID, price: 150 }] },
+      });
+      expect(
+        (applied.result as { before: { studyPrices: unknown[] } }).before
+          .studyPrices,
+      ).toHaveLength(1);
     });
 
     it('REFERENCE_VALUES_UPDATE reemplaza solo los valores de referencia', async () => {

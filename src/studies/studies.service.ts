@@ -193,6 +193,22 @@ export class StudiesService {
     return this.prices.replacePrices(studyId, prices, user, db);
   }
 
+  applyPriceChanges(
+    studyId: string,
+    prices: StudyPriceDto[],
+    removedPriceSheetIds: string[],
+    user: BranchScopedUser,
+    db?: StudyDb,
+  ) {
+    return this.prices.applyPriceChanges(
+      studyId,
+      prices,
+      removedPriceSheetIds,
+      user,
+      db,
+    );
+  }
+
   assignPriceSheet(
     studyId: string,
     dto: AssignPriceSheetDto,
