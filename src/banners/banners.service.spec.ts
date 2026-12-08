@@ -4,6 +4,7 @@ import { PrismaService } from 'prisma/prisma/prisma.service';
 import { BannersService } from './banners.service';
 
 const BRANCH_ID = 'a1b2c3d4-0001-4000-8000-000000000001';
+const GLOBAL = { branches: [] };
 
 describe('BannersService', () => {
   const tx = {
@@ -25,17 +26,20 @@ describe('BannersService', () => {
     it('guarda los textos recortados y los precios como Decimal', async () => {
       prisma.banner.findFirst.mockResolvedValue(null);
 
-      await service.create({
-        branchId: BRANCH_ID,
-        placement: 'PROMO',
-        imageUrl: 'https://res.cloudinary.com/x/promo.jpg',
-        mobileImageUrl: 'https://res.cloudinary.com/x/promo-m.jpg',
-        title: '  Perfil tiroideo  ',
-        description: '',
-        linkUrl: '/study/perfil-tiroideo',
-        promoPrice: 299,
-        regularPrice: 450,
-      });
+      await service.create(
+        {
+          branchId: BRANCH_ID,
+          placement: 'PROMO',
+          imageUrl: 'https://res.cloudinary.com/x/promo.jpg',
+          mobileImageUrl: 'https://res.cloudinary.com/x/promo-m.jpg',
+          title: '  Perfil tiroideo  ',
+          description: '',
+          linkUrl: '/study/perfil-tiroideo',
+          promoPrice: 299,
+          regularPrice: 450,
+        },
+        GLOBAL,
+      );
 
       const { data } = tx.banner.create.mock.calls[0][0] as {
         data: Record<string, unknown>;
@@ -52,13 +56,16 @@ describe('BannersService', () => {
 
     it('rechaza un precio normal menor o igual al de promoción', async () => {
       await expect(
-        service.create({
-          branchId: BRANCH_ID,
-          imageUrl: 'https://res.cloudinary.com/x/promo.jpg',
-          mobileImageUrl: 'https://res.cloudinary.com/x/promo-m.jpg',
-          promoPrice: 300,
-          regularPrice: 300,
-        }),
+        service.create(
+          {
+            branchId: BRANCH_ID,
+            imageUrl: 'https://res.cloudinary.com/x/promo.jpg',
+            mobileImageUrl: 'https://res.cloudinary.com/x/promo-m.jpg',
+            promoPrice: 300,
+            regularPrice: 300,
+          },
+          GLOBAL,
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
@@ -79,14 +86,14 @@ describe('BannersService', () => {
       prisma.banner.findUnique.mockResolvedValue(current);
 
       await expect(
-        service.update('b1', { promoPrice: 500 }),
+        service.update('b1', { promoPrice: 500 }, GLOBAL),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('no toca los textos que no se envían y limpia los que llegan en null', async () => {
       prisma.banner.findUnique.mockResolvedValue(current);
 
-      await service.update('b1', { title: null, ctaLabel: 'Agendar' });
+      await service.update('b1', { title: null, ctaLabel: 'Agendar' }, GLOBAL);
 
       const { data } = tx.banner.update.mock.calls[0][0] as {
         data: Record<string, unknown>;

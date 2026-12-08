@@ -21,7 +21,8 @@ import { AuthorsService } from './authors.service';
 import { CreateAuthorDto } from './dto/create-author.dto';
 import { PaginationAuthorDto } from './dto/pagination-author.dto';
 import { UpdateAuthorDto } from './dto/update-author.dto';
-import { Public } from 'src/auth/decorators/public.decorator';
+import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 
 @ApiTags('authors')
@@ -37,8 +38,11 @@ export class AuthorsController {
   @ApiBearerAuth()
   @Permissions('authors:create')
   @Post()
-  createAuthor(@Body() createAuthorDto: CreateAuthorDto) {
-    return this.authorsService.createAuthor(createAuthorDto);
+  createAuthor(
+    @Body() createAuthorDto: CreateAuthorDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.authorsService.createAuthor(createAuthorDto, user);
   }
 
   @ApiOperation({
@@ -51,7 +55,7 @@ export class AuthorsController {
     description: 'Identificador de sucursal para filtrar autores.',
   })
   @ApiResponse({ status: 200, description: 'Listado paginado de autores.' })
-  @Public()
+  @ApiBearerAuth()
   @Get()
   findAll(@Query() pagination: PaginationAuthorDto) {
     return this.authorsService.findAllAuthors(pagination);
@@ -64,7 +68,7 @@ export class AuthorsController {
   @ApiParam({ name: 'id', description: 'Identificador (UUID) del autor.' })
   @ApiResponse({ status: 200, description: 'Autor encontrado.' })
   @ApiResponse({ status: 404, description: 'Autor no encontrado.' })
-  @Public()
+  @ApiBearerAuth()
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.authorsService.findOneAuthor(id);
@@ -83,8 +87,9 @@ export class AuthorsController {
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateAuthorDto: UpdateAuthorDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.authorsService.updateAuthor(id, updateAuthorDto);
+    return this.authorsService.updateAuthor(id, updateAuthorDto, user);
   }
 
   @ApiOperation({
@@ -97,7 +102,10 @@ export class AuthorsController {
   @ApiBearerAuth()
   @Permissions('authors:delete')
   @Delete(':id')
-  delete(@Param('id', ParseUUIDPipe) id: string) {
-    return this.authorsService.deleteAuthor(id);
+  delete(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.authorsService.deleteAuthor(id, user);
   }
 }

@@ -17,7 +17,14 @@ async function bootstrap() {
     app.useWebSocketAdapter(redisIoAdapter);
   }
 
-  SwaggerModule.setup('api', app, createOpenApiDocument(app));
+  // The interactive API map is a reconnaissance gift: off in production
+  // unless explicitly enabled (the versioned openapi.json is the contract).
+  if (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.SWAGGER_ENABLED === 'true'
+  ) {
+    SwaggerModule.setup('api', app, createOpenApiDocument(app));
+  }
 
   await app.listen(process.env.PORT ?? 3000, '0.0.0.0');
 }

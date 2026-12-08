@@ -12,9 +12,19 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import {
   JwtPayload,
   PASSWORD_RESET_TOKEN_TYPE,
+  tokenVersionMatches,
 } from './interfaces/jwt-payload.interface';
 
 const OTP_TTL_MS = 15 * 60 * 1000;
+export const BCRYPT_ROUNDS = 12;
+/** Per-account lockout (complements the per-IP throttle on /auth/login). */
+export const LOGIN_MAX_FAILED_ATTEMPTS = 10;
+export const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const LOCKED_MESSAGE =
+  'Demasiados intentos fallidos. Intenta de nuevo en 15 minutos';
+/** Compared when the email does not exist, so response time doesn't reveal it. */
+const DUMMY_HASH =
+  '$2b$12$.jWXGLC0/x4mnc5tw7kbvu3HZC.OmKSEivZslpr4/FzNJqTn/mq.y';
 const OTP_MAX_ATTEMPTS = 5;
 const FORGOT_PASSWORD_MESSAGE =
   'Si el correo está registrado, recibirás el código en breve';
@@ -48,6 +58,9 @@ export class AuthService {
         name: true,
         password: true,
         isActive: true,
+        tokenVersion: true,
+        failedLoginAttempts: true,
+        lockedUntil: true,
         role: {
           select: {
             id: true,
@@ -62,12 +75,35 @@ export class AuthService {
     });
 
     if (!user) {
+      await bcrypt.compare(password, DUMMY_HASH);
       throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new UnauthorizedException(LOCKED_MESSAGE);
     }
 
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
-      throw new UnauthorizedException('Credenciales inválidas');
+      const attempts = user.failedLoginAttempts + 1;
+      const lock = attempts >= LOGIN_MAX_FAILED_ATTEMPTS;
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginAttempts: lock ? 0 : attempts,
+          ...(lock && { lockedUntil: new Date(Date.now() + LOGIN_LOCK_MS) }),
+        },
+      });
+      throw new UnauthorizedException(
+        lock ? LOCKED_MESSAGE : 'Credenciales inválidas',
+      );
+    }
+
+    if (user.failedLoginAttempts > 0 || user.lockedUntil) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
     }
 
     // Checked after the password so it doesn't reveal which accounts exist.
@@ -75,9 +111,19 @@ export class AuthService {
       throw new UnauthorizedException('Cuenta inactiva');
     }
 
-    const payload: JwtPayload = { sub: user.id, email: user.email };
+    const payload: JwtPayload = {
+      sub: user.id,
+      email: user.email,
+      tv: user.tokenVersion,
+    };
 
-    const { password: _, ...userWithoutPassword } = user;
+    const {
+      password: _,
+      tokenVersion: _tv,
+      failedLoginAttempts: _fa,
+      lockedUntil: _lu,
+      ...userWithoutPassword
+    } = user;
 
     return {
       access_token: this.jwtService.sign(payload),
@@ -139,7 +185,7 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email },
-      select: { id: true, isActive: true },
+      select: { id: true, isActive: true, tokenVersion: true },
     });
     if (!user?.isActive) {
       throw new UnauthorizedException('Código inválido o expirado');
@@ -149,6 +195,7 @@ export class AuthService {
       sub: user.id,
       email,
       type: PASSWORD_RESET_TOKEN_TYPE,
+      tv: user.tokenVersion,
     };
     const resetToken = this.jwtService.sign(resetPayload, {
       expiresIn: '15m',
@@ -172,18 +219,24 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { isActive: true },
+      select: { isActive: true, tokenVersion: true },
     });
-    if (!user?.isActive) {
+    // tokenVersion is bumped below, so a reset token works only once.
+    if (!user?.isActive || !tokenVersionMatches(payload, user.tokenVersion)) {
       throw new UnauthorizedException('Token inválido o expirado');
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
 
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: payload.sub },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          tokenVersion: { increment: 1 },
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
       }),
       this.prisma.passwordResetToken.deleteMany({
         where: { email: payload.email },
@@ -211,13 +264,24 @@ export class AuthService {
       throw new UnauthorizedException('La contraseña actual es incorrecta');
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
 
-    await this.prisma.user.update({
+    // Revokes every other session; the caller gets a fresh token to stay in.
+    const updated = await this.prisma.user.update({
       where: { id: userId },
-      data: { password: hashedPassword },
+      data: { password: hashedPassword, tokenVersion: { increment: 1 } },
+      select: { id: true, email: true, tokenVersion: true },
     });
 
-    return { message: 'Contraseña actualizada exitosamente' };
+    const payload: JwtPayload = {
+      sub: updated.id,
+      email: updated.email,
+      tv: updated.tokenVersion,
+    };
+
+    return {
+      message: 'Contraseña actualizada exitosamente',
+      access_token: this.jwtService.sign(payload),
+    };
   }
 }

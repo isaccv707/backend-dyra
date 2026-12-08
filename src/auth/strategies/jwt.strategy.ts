@@ -6,6 +6,7 @@ import { PrismaService } from 'prisma/prisma/prisma.service';
 import {
   JwtPayload,
   PASSWORD_RESET_TOKEN_TYPE,
+  tokenVersionMatches,
 } from '../interfaces/jwt-payload.interface';
 
 @Injectable()
@@ -34,6 +35,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         email: true,
         name: true,
         isActive: true,
+        tokenVersion: true,
         role: {
           select: {
             id: true,
@@ -53,10 +55,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User not found or inactive');
     }
 
+    // Password changed / reset or session revoked since this token was issued.
+    if (!tokenVersionMatches(payload, user.tokenVersion)) {
+      throw new UnauthorizedException('Sesión expirada');
+    }
+
     const { permissions, ...role } = user.role;
+    const { tokenVersion: _tv, ...rest } = user;
 
     return {
-      ...user,
+      ...rest,
       role: {
         ...role,
         permissions: permissions.map((p) => p.action),

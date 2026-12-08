@@ -23,6 +23,8 @@ import { UpdatePostDto } from './dto/update-post.dto';
 import { PaginationPostDto } from './dto/pagination-post.dto';
 import { Public } from 'src/auth/decorators/public.decorator';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
+import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 
 @ApiTags('posts')
 @Controller('posts')
@@ -37,8 +39,11 @@ export class PostsController {
   @ApiBearerAuth()
   @Permissions('posts:create')
   @Post()
-  create(@Body() createPostDto: CreatePostDto) {
-    return this.postsService.create(createPostDto);
+  create(
+    @Body() createPostDto: CreatePostDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.postsService.create(createPostDto, user);
   }
 
   @ApiOperation({
@@ -57,8 +62,11 @@ export class PostsController {
   })
   @Public()
   @Get()
-  findAll(@Query() PaginationPostDto: PaginationPostDto) {
-    return this.postsService.findAll(PaginationPostDto);
+  findAll(
+    @Query() PaginationPostDto: PaginationPostDto,
+    @CurrentUser() user?: RequestUser,
+  ) {
+    return this.postsService.findAll(PaginationPostDto, user);
   }
 
   @ApiOperation({
@@ -79,8 +87,12 @@ export class PostsController {
   @ApiResponse({ status: 404, description: 'Publicación no encontrada.' })
   @Public()
   @Get(':id')
-  findOne(@Param('id') id: string, @Query('branchId') branchId?: string) {
-    return this.postsService.findOne(id, branchId);
+  findOne(
+    @Param('id') id: string,
+    @Query('branchId') branchId?: string,
+    @CurrentUser() user?: RequestUser,
+  ) {
+    return this.postsService.findOne(id, branchId, user);
   }
 
   @ApiOperation({
@@ -102,8 +114,9 @@ export class PostsController {
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updatePostDto: UpdatePostDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.postsService.update(id, updatePostDto);
+    return this.postsService.update(id, updatePostDto, user);
   }
 
   @ApiOperation({
@@ -122,7 +135,10 @@ export class PostsController {
   @ApiBearerAuth()
   @Permissions('posts:delete')
   @Delete(':id')
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.postsService.remove(id);
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.postsService.remove(id, user);
   }
 }

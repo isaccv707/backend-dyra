@@ -19,7 +19,6 @@ import { DeviceCatalogService } from './device-catalog.service';
 import { CreateDeviceCatalogDto } from './dto/create-device-catalog.dto';
 import { UpdateDeviceCatalogDto } from './dto/update-device-catalog.dto';
 import { FindDeviceCatalogDto } from './dto/find-device-catalog.dto';
-import { Public } from 'src/auth/decorators/public.decorator';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 
 @ApiTags('device-catalog')
@@ -49,7 +48,7 @@ export class DeviceCatalogController {
       'Devuelve los modelos de equipo disponibles en el catálogo. Por defecto omite los archivados (isActive=false); use includeInactive=true para incluirlos.',
   })
   @ApiResponse({ status: 200, description: 'Listado de modelos de catálogo.' })
-  @Public()
+  @ApiBearerAuth()
   @Get()
   findAll(@Query() dto: FindDeviceCatalogDto) {
     return this.deviceCatalogService.findAll(dto);
@@ -68,7 +67,7 @@ export class DeviceCatalogController {
     status: 404,
     description: 'Modelo de catálogo no encontrado.',
   })
-  @Public()
+  @ApiBearerAuth()
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.deviceCatalogService.findOne(id);

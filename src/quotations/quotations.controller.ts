@@ -8,7 +8,9 @@ import {
   Post,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -47,7 +49,10 @@ export class QuotationsController {
     description:
       'La hoja de precios no pertenece a la sucursal indicada, no está activa o no es pública.',
   })
+  @ApiResponse({ status: 429, description: 'Demasiadas solicitudes.' })
   @Public()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
   @Post('pdf')
   async generatePdf(@Body() dto: CreateQuotationDto, @Res() res: Response) {
     const quotation = await this.quotationsService.create(dto);

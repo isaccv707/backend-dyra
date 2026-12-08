@@ -281,6 +281,11 @@ describe('AuthService', () => {
 
     it('stores the new password hashed', async () => {
       prisma.user.findUnique.mockResolvedValue(storedUser());
+      prisma.user.update.mockResolvedValue({
+        id: 'user-1',
+        email: 'ana@dyra.com',
+        tokenVersion: 1,
+      });
 
       await service.changePassword('user-1', {
         currentPassword: 'secret123',
@@ -293,6 +298,86 @@ describe('AuthService', () => {
       await expect(bcrypt.compare('nueva123', data.password)).resolves.toBe(
         true,
       );
+    });
+
+    it('revokes other sessions and returns a fresh token', async () => {
+      prisma.user.findUnique.mockResolvedValue(storedUser());
+      prisma.user.update.mockResolvedValue({
+        id: 'user-1',
+        email: 'ana@dyra.com',
+        tokenVersion: 3,
+      });
+
+      const result = await service.changePassword('user-1', {
+        currentPassword: 'secret123',
+        newPassword: 'nueva1234',
+      });
+
+      const { data } = prisma.user.update.mock.calls[0][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(data.tokenVersion).toEqual({ increment: 1 });
+      expect(jwtService.verify(result.access_token)).toMatchObject({ tv: 3 });
+    });
+  });
+
+  describe('login lockout', () => {
+    it('locks the account after too many failed attempts', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        storedUser({ failedLoginAttempts: 9, lockedUntil: null }),
+      );
+
+      await expect(
+        service.login({ email: 'ana@dyra.com', password: 'wrong-pass' }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      const { data } = prisma.user.update.mock.calls[0][0] as {
+        data: { failedLoginAttempts: number; lockedUntil?: Date };
+      };
+      expect(data.failedLoginAttempts).toBe(0);
+      expect(data.lockedUntil).toBeInstanceOf(Date);
+    });
+
+    it('rejects even the right password while locked', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        storedUser({ lockedUntil: new Date(Date.now() + 60_000) }),
+      );
+
+      await expect(
+        service.login({ email: 'ana@dyra.com', password: 'secret123' }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('embeds the token version in the access token', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        storedUser({ tokenVersion: 5, failedLoginAttempts: 0 }),
+      );
+
+      const { access_token, user } = await service.login({
+        email: 'ana@dyra.com',
+        password: 'secret123',
+      });
+      expect(jwtService.verify(access_token)).toMatchObject({ tv: 5 });
+      expect(user).not.toHaveProperty('tokenVersion');
+    });
+  });
+
+  describe('resetPassword single use', () => {
+    it('rejects a reset token issued for an older token version', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        isActive: true,
+        tokenVersion: 1,
+      });
+      const resetToken = jwtService.sign({
+        sub: 'user-1',
+        email: 'ana@dyra.com',
+        type: 'password_reset',
+        tv: 0,
+      });
+
+      await expect(
+        service.resetPassword({ resetToken, newPassword: 'nueva1234' }),
+      ).rejects.toThrow(UnauthorizedException);
     });
   });
 });
