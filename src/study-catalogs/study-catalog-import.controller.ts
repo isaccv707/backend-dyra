@@ -23,7 +23,10 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
 import type { BranchScopedUser } from 'src/common/utils/branch-access.util';
-import { assertExcelFile } from 'src/common/utils/excel-file.util';
+import {
+  assertExcelFile,
+  EXCEL_UPLOAD_OPTIONS,
+} from 'src/common/utils/excel-file.util';
 import { StudyCatalogImportService } from './study-catalog-import.service';
 
 const CATALOG_CREATE_PERMISSIONS = [
@@ -97,7 +100,7 @@ export class StudyCatalogImportController {
   @ApiResponse({ status: 404, description: 'Sucursal no encontrada.' })
   @Permissions(...CATALOG_CREATE_PERMISSIONS)
   @Post('import')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', EXCEL_UPLOAD_OPTIONS))
   async importExcel(
     @Query('branchId', ParseUUIDPipe) branchId: string,
     @UploadedFile() file: Express.Multer.File,

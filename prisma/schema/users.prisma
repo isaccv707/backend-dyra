@@ -4,6 +4,12 @@ model User {
   password  String
   name      String
   isActive  Boolean  @default(true)
+  /// Bumped on password change/reset or deactivation: JWTs carry it (`tv`)
+  /// and stop working once it changes (session revocation).
+  tokenVersion        Int       @default(0) @map("token_version")
+  /// Consecutive failed logins; reset on success. Reaching the limit sets lockedUntil.
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

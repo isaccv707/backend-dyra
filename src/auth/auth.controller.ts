@@ -131,6 +131,7 @@ export class AuthController {
     description: 'La contraseña actual es incorrecta.',
   })
   @ApiBearerAuth()
+  @UseGuards(ThrottlerGuard)
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   changePassword(

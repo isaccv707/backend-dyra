@@ -25,7 +25,10 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { assertExcelFile } from 'src/common/utils/excel-file.util';
+import {
+  assertExcelFile,
+  EXCEL_UPLOAD_OPTIONS,
+} from 'src/common/utils/excel-file.util';
 import { generateSlug } from 'src/common/utils/slugger.util';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
@@ -156,7 +159,7 @@ export class CustomersController {
   })
   @Permissions('customers:create', 'customers:update')
   @Post('import')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', EXCEL_UPLOAD_OPTIONS))
   importFromExcel(
     @Query('branchId', ParseUUIDPipe) branchId: string,
     @UploadedFile() file: Express.Multer.File,

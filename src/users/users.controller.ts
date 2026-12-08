@@ -37,8 +37,11 @@ export class UsersController {
   @ApiResponse({ status: 201, description: 'Usuario creado exitosamente.' })
   @Permissions('users:create')
   @Post()
-  create(@Body() createUserDto: CreateUserDto) {
-    return this.usersService.create(createUserDto);
+  create(
+    @Body() createUserDto: CreateUserDto,
+    @CurrentUser() currentUser: RequestUser,
+  ) {
+    return this.usersService.create(createUserDto, undefined, currentUser);
   }
 
   @ApiOperation({
@@ -50,8 +53,11 @@ export class UsersController {
   @Permissions('users:read')
   @Post('query')
   @HttpCode(200)
-  findAllPaginated(@Body() dto: PaginatedQueryDto) {
-    return this.usersService.findAllPaginated(dto);
+  findAllPaginated(
+    @Body() dto: PaginatedQueryDto,
+    @CurrentUser() currentUser: RequestUser,
+  ) {
+    return this.usersService.findAllPaginated(dto, currentUser);
   }
 
   @ApiOperation({
@@ -61,8 +67,8 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Listado de usuarios.' })
   @Permissions('users:read')
   @Get()
-  findAll() {
-    return this.usersService.findAll();
+  findAll(@CurrentUser() currentUser: RequestUser) {
+    return this.usersService.findAll(currentUser);
   }
 
   @ApiOperation({
@@ -74,8 +80,11 @@ export class UsersController {
   @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
   @Permissions('users:read')
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.usersService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: RequestUser,
+  ) {
+    return this.usersService.findOne(id, currentUser);
   }
 
   @ApiOperation({
@@ -93,8 +102,9 @@ export class UsersController {
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateUserDto: UpdateUserDto,
+    @CurrentUser() currentUser: RequestUser,
   ) {
-    return this.usersService.update(id, updateUserDto);
+    return this.usersService.update(id, updateUserDto, currentUser);
   }
 
   @ApiOperation({
@@ -115,6 +125,6 @@ export class UsersController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() currentUser: RequestUser,
   ) {
-    return this.usersService.remove(id, currentUser.id);
+    return this.usersService.remove(id, currentUser);
   }
 }

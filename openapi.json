@@ -22,6 +22,9 @@
           },
           "400": {
             "description": "La hoja de precios no pertenece a la sucursal indicada, no está activa o no es pública."
+          },
+          "429": {
+            "description": "Demasiadas solicitudes."
           }
         },
         "summary": "Generar cotización en PDF",
@@ -95,6 +98,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -104,6 +108,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -417,6 +422,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -426,6 +432,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -605,6 +612,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -614,6 +622,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -791,6 +800,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -800,6 +810,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -979,6 +990,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -988,6 +1000,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -1203,6 +1216,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -1212,6 +1226,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -1789,6 +1804,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -1798,6 +1814,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -2022,6 +2039,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -2031,6 +2049,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -2255,6 +2274,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -2264,6 +2284,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -2563,6 +2584,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -2572,6 +2594,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -2809,6 +2832,11 @@
             "description": "Banner no encontrado."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Obtener banner",
         "tags": [
           "banners"
@@ -2909,6 +2937,11 @@
             "description": "Listado de banners."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Listar banners",
         "tags": [
           "banners"
@@ -3004,6 +3037,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -3013,6 +3047,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -3043,6 +3078,11 @@
             "description": "Listado paginado de autores."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Listar autores",
         "tags": [
           "authors"
@@ -3072,6 +3112,11 @@
             "description": "Autor no encontrado."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Obtener autor",
         "tags": [
           "authors"
@@ -3240,6 +3285,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -3249,6 +3295,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -3497,6 +3544,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -3506,6 +3554,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -3583,6 +3632,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -3592,6 +3642,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -3682,6 +3733,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -3691,6 +3743,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -3794,6 +3847,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -3803,6 +3857,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -3956,7 +4011,7 @@
         ]
       },
       "get": {
-        "description": "Devuelve las sucursales. Sin `isVisible` devuelve todas (panel admin); la página web debe enviar `isVisible=true`.",
+        "description": "Devuelve las sucursales. Con sesión (panel admin) sin `isVisible` devuelve todas; sin sesión solo las visibles y sus hojas de precios públicas.",
         "operationId": "BranchesController_findAll",
         "parameters": [
           {
@@ -4283,6 +4338,9 @@
         "responses": {
           "201": {
             "description": "Reseña creada exitosamente."
+          },
+          "429": {
+            "description": "Demasiadas solicitudes."
           }
         },
         "summary": "Crear reseña",
@@ -4319,6 +4377,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -4328,6 +4387,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -4399,6 +4459,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -4408,6 +4469,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -4615,6 +4677,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -4624,6 +4687,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -4850,6 +4914,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -4859,6 +4924,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -4930,6 +4996,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -4939,6 +5006,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -5368,6 +5436,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -5377,6 +5446,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -6287,6 +6357,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -6296,6 +6367,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -6557,6 +6629,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -6566,6 +6639,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -6619,6 +6693,11 @@
             "description": "Listado de modelos de catálogo."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Listar catálogo",
         "tags": [
           "device-catalog"
@@ -6648,6 +6727,11 @@
             "description": "Modelo de catálogo no encontrado."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Obtener modelo de catálogo",
         "tags": [
           "device-catalog"
@@ -6778,6 +6862,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -6787,6 +6872,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -6986,6 +7072,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -6995,6 +7082,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -7230,6 +7318,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -7239,6 +7328,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -7538,6 +7628,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -7547,6 +7638,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -7882,6 +7974,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -7891,6 +7984,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -7929,6 +8023,11 @@
             "description": "Listado de modelos de catálogo."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Listar catálogo de vehículos",
         "tags": [
           "vehicle-catalog"
@@ -7958,6 +8057,11 @@
             "description": "Modelo de catálogo no encontrado."
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Obtener modelo de catálogo de vehículo",
         "tags": [
           "vehicle-catalog"
@@ -8088,6 +8192,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -8097,6 +8202,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -8296,6 +8402,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -8305,6 +8412,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -8509,6 +8617,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -8518,6 +8627,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -8817,6 +8927,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -8826,6 +8937,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -9161,6 +9273,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -9170,6 +9283,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -9391,6 +9505,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -9400,6 +9515,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -9587,6 +9703,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -9596,6 +9713,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -10596,6 +10714,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -10605,6 +10724,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -11442,13 +11562,17 @@
             "format": "uuid"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200
           },
           "price": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
           },
           "quantity": {
             "type": "number",
+            "maximum": 100,
             "minimum": 1
           }
         },
@@ -11462,21 +11586,28 @@
         "type": "object",
         "properties": {
           "clientType": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 50
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "lastName": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "phoneNumber": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 20
           },
           "email": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
           },
           "studies": {
+            "minItems": 1,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SelectedStudyDto"
@@ -11489,6 +11620,10 @@
           "priceSheetId": {
             "type": "string",
             "format": "uuid"
+          },
+          "website": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "required": [
@@ -12378,7 +12513,8 @@
         "properties": {
           "fullName": {
             "type": "string",
-            "minLength": 3
+            "minLength": 3,
+            "maxLength": 50
           },
           "branchId": {
             "type": "string",
@@ -12390,11 +12526,17 @@
             "maximum": 5
           },
           "comment": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 300
           },
           "avatarUrl": {
             "type": "string",
+            "maxLength": 500,
             "format": "uri"
+          },
+          "website": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "required": [
@@ -12841,7 +12983,8 @@
           },
           "password": {
             "type": "string",
-            "minLength": 6
+            "minLength": 6,
+            "maxLength": 200
           }
         },
         "required": [
@@ -12883,11 +13026,11 @@
         "type": "object",
         "properties": {
           "resetToken": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           },
           "newPassword": {
-            "type": "string",
-            "minLength": 6
+            "type": "string"
           }
         },
         "required": [
@@ -12899,11 +13042,11 @@
         "type": "object",
         "properties": {
           "currentPassword": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200
           },
           "newPassword": {
-            "type": "string",
-            "minLength": 6
+            "type": "string"
           }
         },
         "required": [
@@ -12919,11 +13062,11 @@
             "format": "email"
           },
           "password": {
-            "type": "string",
-            "minLength": 6
+            "type": "string"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "roleId": {
             "type": "string",
@@ -12958,10 +13101,12 @@
           "limit": {
             "type": "number",
             "default": 10,
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 1000
           },
           "search": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200
           },
           "sort": {
             "$ref": "#/components/schemas/QuerySortDto"
@@ -13320,7 +13465,8 @@
         "type": "object",
         "properties": {
           "signedDocumentPublicId": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200
           }
         }
       },
@@ -13615,7 +13761,8 @@
         "type": "object",
         "properties": {
           "signedDocumentPublicId": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200
           }
         }
       },

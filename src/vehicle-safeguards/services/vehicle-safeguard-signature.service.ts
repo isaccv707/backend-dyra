@@ -33,6 +33,15 @@ export class VehicleSafeguardSignatureService {
       );
     }
 
+    if (
+      dto.signedDocumentPublicId &&
+      !this.ownsDocument(id, dto.signedDocumentPublicId)
+    ) {
+      throw new BadRequestException(
+        'El documento firmado no corresponde a este resguardo',
+      );
+    }
+
     try {
       return await this.prisma.$transaction(async (tx) => {
         const signed = await tx.vehicleSafeguard.update({
@@ -60,7 +69,10 @@ export class VehicleSafeguardSignatureService {
   async getSignedDocumentUrl(id: string, user: BranchScopedUser) {
     const safeguard = await this.records.findOne(id, user);
 
-    if (!safeguard.signedDocumentPublicId) {
+    if (
+      !safeguard.signedDocumentPublicId ||
+      !this.ownsDocument(safeguard.id, safeguard.signedDocumentPublicId)
+    ) {
       throw new NotFoundException(
         'Este resguardo no tiene un documento firmado adjunto',
       );
@@ -82,5 +94,14 @@ export class VehicleSafeguardSignatureService {
 
     const publicId = `safeguards/vehicle-${safeguard.id}-${Date.now()}`;
     return this.cloudinaryService.generateSignedUploadParams(publicId);
+  }
+
+  /**
+   * The public_id must be the one createUploadSignature issued for THIS
+   * safeguard; otherwise a user could attach (and then download through a
+   * signed URL) another branch's private document.
+   */
+  private ownsDocument(id: string, publicId: string) {
+    return publicId.startsWith(`safeguards/vehicle-${id}-`);
   }
 }

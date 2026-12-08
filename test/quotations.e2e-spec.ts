@@ -373,18 +373,18 @@ describe('Cotizaciones (e2e)', () => {
   it('ruta pública del sitio: PDF solo con tarifarios públicos', async () => {
     const { sheets, branchA, branchB } = ids;
     await publicPdf(
-      'estudios, perfil y concepto libre',
+      'estudios y perfil',
       201,
-      quote('0001', [
-        item('GLU', 2),
-        item('PERFIL'),
+      quote('0001', [item('GLU', 2), item('PERFIL')]),
+    );
+    // Free concepts are priced by the client: admin route only.
+    await publicPdf(
+      'concepto libre en la ruta pública',
+      400,
+      quote('0002', [
+        item('GLU'),
         { name: 'Toma a domicilio', price: 150, quantity: 1 },
       ]),
-    );
-    await publicPdf(
-      'solo conceptos libres',
-      201,
-      quote('0002', [{ name: 'Envío', price: 35.5, quantity: 3 }]),
     );
     await publicPdf(
       'tarifario privado',
@@ -420,8 +420,10 @@ describe('Cotizaciones (e2e)', () => {
       quote('0011', [item('GLU')], { name: '' }),
     );
     await publicPdf(
-      'otra sucursal pública',
-      201,
+      // Branch B has no catalog studies here; a free concept is rejected on
+      // the public route before the branch/sheet checks.
+      'otra sucursal pública con concepto libre',
+      400,
       quote('0012', [{ name: 'Consulta', price: 300, quantity: 1 }], {
         branchId: branchB,
         priceSheetId: sheets.norte,

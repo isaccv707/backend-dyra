@@ -74,12 +74,20 @@ export class BranchesService {
     };
   }
 
-  async findAll(isVisible?: boolean) {
+  /**
+   * `staff` = authenticated caller (admin panel): every branch and every
+   * price sheet. Anonymous callers (public site) only get visible branches and
+   * their public, active price sheets — private partner sheets stay hidden.
+   */
+  async findAll(isVisible?: boolean, staff = false) {
+    const visibility = staff ? isVisible : true;
     return this.prisma.branch.findMany({
-      where: isVisible !== undefined ? { isVisible } : undefined,
+      where: visibility !== undefined ? { isVisible: visibility } : undefined,
       include: {
         address: true,
-        priceSheets: true,
+        priceSheets: staff
+          ? true
+          : { where: { isPublic: true, isActive: true } },
         state: true,
       },
     });

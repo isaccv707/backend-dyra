@@ -7,6 +7,8 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -61,6 +63,8 @@ export class QuerySortDto {
   order: 'asc' | 'desc';
 }
 
+export const PAGINATION_MAX_LIMIT = 1000;
+
 export class PaginatedQueryDto {
   @IsOptional()
   @Type(() => Number)
@@ -72,10 +76,14 @@ export class PaginatedQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  // Upper bound stops `limit=1000000` scraping / DB exhaustion on public lists.
+  // 1000 = largest lookup the admin requests (studies/services selectors).
+  @Max(PAGINATION_MAX_LIMIT)
   limit?: number = 10;
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   search?: string;
 
   @IsOptional()

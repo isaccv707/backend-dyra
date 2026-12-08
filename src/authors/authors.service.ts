@@ -17,16 +17,20 @@ import {
 
 const AUTHOR_ALLOWED_FIELDS = ['name', 'nameKey', 'createdAt'];
 
+import {
+  assertBranchAccess,
+  BranchScopedUser,
+} from 'src/common/utils/branch-access.util';
+
 @Injectable()
 export class AuthorsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createAuthor({
-    avatar,
-    name: nameAuthor,
-    bio,
-    branchId,
-  }: CreateAuthorDto) {
+  async createAuthor(
+    { avatar, name: nameAuthor, bio, branchId }: CreateAuthorDto,
+    user: BranchScopedUser,
+  ) {
+    assertBranchAccess(user, branchId);
     const name = normalizeName(nameAuthor);
     const nameKey = normalizeKey(nameAuthor);
 
@@ -107,8 +111,14 @@ export class AuthorsService {
     return author;
   }
 
-  async updateAuthor(id: string, updateAuthorDto: UpdateAuthorDto) {
+  async updateAuthor(
+    id: string,
+    updateAuthorDto: UpdateAuthorDto,
+    user: BranchScopedUser,
+  ) {
     const { branchId, ...rest } = updateAuthorDto;
+    await this.assertAuthorAccess(id, user);
+    if (branchId) assertBranchAccess(user, branchId);
     const dataToUpdate: Prisma.AuthorUpdateInput = { ...rest };
 
     if (updateAuthorDto.name) {
@@ -139,7 +149,8 @@ export class AuthorsService {
     }
   }
 
-  async deleteAuthor(id: string) {
+  async deleteAuthor(id: string, user: BranchScopedUser) {
+    await this.assertAuthorAccess(id, user);
     try {
       const deleteAuthor = await this.prisma.author.delete({
         where: { id },
@@ -156,5 +167,16 @@ export class AuthorsService {
     } catch (error) {
       handleDatabaseErrors(error, 'Author');
     }
+  }
+
+  private async assertAuthorAccess(id: string, user: BranchScopedUser) {
+    const author = await this.prisma.author.findUnique({
+      where: { id },
+      select: { branchId: true },
+    });
+    if (!author) {
+      throw new NotFoundException(`Author with id ${id} not found`);
+    }
+    assertBranchAccess(user, author.branchId);
   }
 }
