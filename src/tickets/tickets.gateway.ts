@@ -11,7 +11,11 @@ import {
 } from '@nestjs/websockets';
 import { DefaultEventsMap, Namespace, RemoteSocket, Socket } from 'socket.io';
 import { PrismaService } from 'prisma/prisma/prisma.service';
-import { JwtPayload } from 'src/auth/interfaces/jwt-payload.interface';
+import {
+  JwtPayload,
+  PASSWORD_RESET_TOKEN_TYPE,
+  tokenVersionMatches,
+} from 'src/auth/interfaces/jwt-payload.interface';
 import { parseCorsOrigins } from 'src/common/utils/cors.util';
 import { TicketCommentWithAuthor, TicketWithRelations } from './tickets.shared';
 
@@ -114,13 +118,21 @@ export class TicketsGateway
         token,
       );
 
+      // Reset tokens share the secret but must never open a session.
+      if (payload.type === PASSWORD_RESET_TOKEN_TYPE) {
+        throw new Error('Password reset token');
+      }
+
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
-        select: USER_ACCESS_SELECT,
+        select: { ...USER_ACCESS_SELECT, tokenVersion: true },
       });
 
       if (!user || !user.isActive) {
         throw new Error('User not found or inactive');
+      }
+      if (!tokenVersionMatches(payload, user.tokenVersion)) {
+        throw new Error('Revoked token');
       }
 
       client.data.userId = user.id;

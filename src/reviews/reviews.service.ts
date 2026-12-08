@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateReviewDto } from './dto/create-review.dto';
 import { UpdateReviewDto } from './dto/update-review.dto';
 import { FindReviewsDto } from './dto/find-reviews.dto';
@@ -22,6 +26,10 @@ export class ReviewsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(createReviewDto: CreateReviewDto): Promise<Review> {
+    const { website, ...data } = createReviewDto;
+    if (website) {
+      throw new BadRequestException('Solicitud inválida');
+    }
     const branch = await this.prisma.branch.findUnique({
       where: { id: createReviewDto.branchId },
     });
@@ -32,7 +40,11 @@ export class ReviewsService {
     }
 
     return this.prisma.review.create({
-      data: createReviewDto,
+      data: {
+        ...data,
+        comment: data.comment?.trim(),
+        fullName: data.fullName.trim(),
+      },
     });
   }
 

@@ -8,7 +8,9 @@ import {
   Delete,
   ParseIntPipe,
   Query,
+  UseGuards,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -36,7 +38,10 @@ export class ReviewsController {
       'Crea una nueva reseña de una sucursal, pendiente de aprobación.',
   })
   @ApiResponse({ status: 201, description: 'Reseña creada exitosamente.' })
+  @ApiResponse({ status: 429, description: 'Demasiadas solicitudes.' })
   @Public()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @Post()
   create(@Body() createReviewDto: CreateReviewDto) {
     return this.reviewsService.create(createReviewDto);

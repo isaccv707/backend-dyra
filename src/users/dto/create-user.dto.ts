@@ -6,21 +6,22 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  MinLength,
+  MaxLength,
 } from 'class-validator';
+import { StrongPassword } from '../../auth/dto/password-policy';
 
 export class CreateUserDto {
   @IsEmail()
   @IsNotEmpty()
   email!: string;
 
-  @IsString()
   @IsNotEmpty()
-  @MinLength(6)
+  @StrongPassword()
   password!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   name!: string;
 
   @IsUUID()

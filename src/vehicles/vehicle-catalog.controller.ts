@@ -19,7 +19,6 @@ import { VehicleCatalogService } from './vehicle-catalog.service';
 import { CreateVehicleCatalogDto } from './dto/create-vehicle-catalog.dto';
 import { UpdateVehicleCatalogDto } from './dto/update-vehicle-catalog.dto';
 import { FindVehicleCatalogDto } from './dto/find-vehicle-catalog.dto';
-import { Public } from 'src/auth/decorators/public.decorator';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 
 @ApiTags('vehicle-catalog')
@@ -49,7 +48,7 @@ export class VehicleCatalogController {
       'Devuelve los modelos de vehículo disponibles en el catálogo. Por defecto omite los archivados (isActive=false); use includeInactive=true para incluirlos.',
   })
   @ApiResponse({ status: 200, description: 'Listado de modelos de catálogo.' })
-  @Public()
+  @ApiBearerAuth()
   @Get()
   findAll(@Query() dto: FindVehicleCatalogDto) {
     return this.vehicleCatalogService.findAll(dto);
@@ -68,7 +67,7 @@ export class VehicleCatalogController {
     status: 404,
     description: 'Modelo de catálogo no encontrado.',
   })
-  @Public()
+  @ApiBearerAuth()
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.vehicleCatalogService.findOne(id);

@@ -87,7 +87,7 @@ Modules: auth, users, roles-permissions, branches, states, services, studies, st
 
 ## Patterns and conventions
 
-- **Bootstrap (`src/main.ts`):** global prefix `/api`; Swagger at `/api` (`/api-json`) with `createOpenApiDocument()` from `src/swagger.ts` (always after `setGlobalPrefix`); `ValidationPipe({ whitelist, forbidNonWhitelisted })`; `PrismaClientExceptionFilter` (P2002→409, P2025→404, P2003→400); CORS from `CORS_ORIGINS`; `extended` query parser.
+- **Bootstrap (`src/main.ts`, `src/app.setup.ts`):** global prefix `/api`; `helmet` headers; Swagger at `/api` (`/api-json`) with `createOpenApiDocument()` from `src/swagger.ts` (always after `setGlobalPrefix`), **off when `NODE_ENV=production`** unless `SWAGGER_ENABLED=true`; `ValidationPipe({ whitelist, forbidNonWhitelisted })`; `PrismaClientExceptionFilter` (P2002→409, P2025→404, P2003→400); CORS from `CORS_ORIGINS`; `extended` query parser.
 - **New entity:** model in `prisma/schema/<module>.prisma` (models reference each other across files without imports) → `yarn db:migrate --name <change>` (generates the migration and the client) → `src/<entity>/` with controller/service/dto → import in `src/app.module.ts` → permissions in `prisma/constants/roles-permissions.ts`. Mimic `src/services/` or `src/studies/`.
 - **Response DTOs:** tickets documents its responses with classes in `src/tickets/dto/ticket-response.dto.ts` (`@ApiResponse({ type })`); `ticket-response.dto.spec.ts` compares those classes (via `openapi.json`) with Prisma columns and includes: when adding a column or include, update the DTO and run `yarn openapi:export`.
 - **DTOs:** `class-validator`; `@Type(() => …)` for nested objects and numbers (query params arrive as strings). Swagger is inferred from the DTO; document with `@ApiOperation`/`@ApiResponse` as in `services.controller.ts`.
@@ -148,14 +148,24 @@ Modules: auth, users, roles-permissions, branches, states, services, studies, st
 | `ADMIN_APP_URL` | Base for links in emails (optional) |
 | `TICKET_AUTO_CLOSE_DAYS`, `TICKET_ESCALATION_HOURS` | Auto-close (default 3 business days) and escalation (default 2 business hours) |
 | `REDIS_URL` | **Required.** Mail queue (BullMQ) and Socket.IO across instances (`docker compose` starts redis) |
-| `TRUST_PROXY` | Proxy hops to trust (e.g. `1` behind Railway) so `req.ip` is the client's: per-IP rate limits (login, contact form). Empty locally |
+| `TRUST_PROXY` | Proxy hops to trust (e.g. `1` behind Railway) so `req.ip` is the client's: per-IP rate limits (login, contact form, quotations, reviews). **Required in production**; empty locally |
+| `SWAGGER_ENABLED` | `true` = serve Swagger UI even with `NODE_ENV=production` (default off) |
 | `TICKET_SECRET_KEY` | **Required.** 32 bytes in base64: encrypts ticket form secrets. The app doesn't start without it |
 
 ## Integration
 
 - Changing a route, DTO, response shape or permission **requires checking both frontends**: `../admin-dyra-web/src/api/` + `src/interfaces/` and `../dira-astro/src/api/` + `src/interfaces/`. Warn about what breaks.
-- The public site only uses: `GET /studies`, `/studies/by-slug/:slug`, `/studies/:id/panel-tree`, `/services`, `/services/:idOrSlug`, `/branches`, `/branches/:id`, `/posts`, `/banners/active/:placement`, `/reviews/approved`, `POST /quotations/pdf`, `POST /reviews`, `POST /contact-messages`. Removing `@Public()` from any of them breaks the site.
+- The public site only uses: `GET /studies`, `/studies/by-slug/:slug`, `/studies/:id/panel-tree`, `/services`, `/services/:idOrSlug`, `/branches`, `/branches/:id`, `/posts`, `/banners/active/:placement`, `/reviews/approved`, `POST /quotations/pdf`, `POST /reviews`, `POST /contact-messages`. Removing `@Public()` from any of them breaks the site. Admin-only reads (`/device-catalog`, `/vehicle-catalog`, `/authors`, `/banners`, `/banners/:id`) are **not** public. Public routes use optional auth: with a Bearer token staff get the full view (drafts, every price sheet); anonymous callers only published posts, visible branches and public price sheets.
 - The WS gateway (`/tickets`) lives outside `/api` and authenticates with `handshake.auth.token`.
+
+## Security (mandatory)
+
+Load the `security-guardian` skill (`.claude/skills/security-guardian/SKILL.md`) before touching auth, permissions, `@Public()` routes, DTOs, branch scoping, uploads, raw SQL, email templates, env vars or dependencies. Key rules (details in the skill, findings/backlog in `../SECURITY.md`):
+- Sessions: JWTs carry `tv` = `User.tokenVersion`; bump it to revoke (password change/reset, deactivation). Login has per-IP throttle + per-account lockout. New passwords use `@StrongPassword()`.
+- Every write/admin read of branch data: `assertBranchAccess`/`userBranchFilter`, on update both the current and the new branch. User management can't escalate (see `UsersService` authorization helpers).
+- Public writes: throttle + honeypot `website` + bounded DTO + server-side prices.
+- Uploads: `EXCEL_UPLOAD_OPTIONS` + `assertExcelFile` (magic bytes). Cloudinary public_ids must match the prefix the backend issued.
+- CI fails on High/Critical prod dependency advisories; patch transitive ones with `"resolutions"`.
 
 ## Migrations
 
@@ -181,5 +191,6 @@ Modules: auth, users, roles-permissions, branches, states, services, studies, st
 2. `yarn lint:check` with no errors and `yarn build` successful.
 3. If the schema changed: migration created with `yarn db:migrate` and applied locally.
 4. If a route or DTO changed: `yarn openapi:export`, commit `openapi.json`, and in each affected frontend `pnpm api:types` + review its interfaces (see `../CLAUDE.md` §6).
+5. Security-sensitive change: checked against the `security-guardian` skill, negative-case specs added, `/security-review` run.
 
-CI (`.github/workflows/ci.yml`, PRs to `dev`/`main`): lint:check, test, build, migrations vs schema, `openapi.json` up to date.
+CI (`.github/workflows/ci.yml`, PRs to `dev`/`main`): dependency audit, lint:check, test, build, migrations vs schema, `openapi.json` up to date.

@@ -1,4 +1,10 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class LoginDto {
   @IsEmail()
@@ -7,6 +13,8 @@ export class LoginDto {
 
   @IsString()
   @IsNotEmpty()
+  // Not the creation policy: existing accounts may still have 6-char passwords.
   @MinLength(6)
+  @MaxLength(200)
   password!: string;
 }

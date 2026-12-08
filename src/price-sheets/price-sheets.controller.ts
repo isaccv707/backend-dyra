@@ -31,7 +31,10 @@ import { FindPriceSheetsDto } from './dto/find-price-sheets.dto';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
 import type { BranchScopedUser } from 'src/common/utils/branch-access.util';
-import { assertExcelFile } from 'src/common/utils/excel-file.util';
+import {
+  assertExcelFile,
+  EXCEL_UPLOAD_OPTIONS,
+} from 'src/common/utils/excel-file.util';
 
 @ApiTags('price-sheets')
 @Controller('price-sheets')
@@ -191,7 +194,7 @@ export class PriceSheetsController {
   @ApiBearerAuth()
   @Permissions('price-sheets:update')
   @Post(':id/import-excel')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', EXCEL_UPLOAD_OPTIONS))
   async importExcel(
     @Param('id') id: string,
     @UploadedFile() file: Express.Multer.File,

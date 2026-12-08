@@ -17,6 +17,18 @@ import {
 
 const POST_ALLOWED_FIELDS = ['title', 'category', 'status', 'createdAt'];
 
+import {
+  assertBranchAccess,
+  BranchScopedUser,
+} from 'src/common/utils/branch-access.util';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
+
+/** Staff who can edit posts also see drafts; everyone else only PUBLISHED. */
+const canSeeDrafts = (user?: RequestUser) =>
+  !!user?.role?.permissions?.some((p) =>
+    ['posts:create', 'posts:update'].includes(p),
+  );
+
 @Injectable()
 export class PostsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -39,9 +51,10 @@ export class PostsService {
     }
   }
 
-  async create(createPostDto: CreatePostDto) {
+  async create(createPostDto: CreatePostDto, user: BranchScopedUser) {
     const { contentBlocks, title, branchId, authorId, ...postData } =
       createPostDto;
+    assertBranchAccess(user, branchId);
 
     if (authorId) {
       await this.assertAuthorBelongsToBranch(authorId, branchId);
@@ -73,8 +86,9 @@ export class PostsService {
     }
   }
 
-  async findAll(dto: PaginationPostDto) {
-    const { status, category, tag, branchId } = dto;
+  async findAll(dto: PaginationPostDto, user?: RequestUser) {
+    const { category, tag, branchId } = dto;
+    const status = canSeeDrafts(user) ? dto.status : 'PUBLISHED';
     const { skip, take, where, orderBy } = buildPaginatedQuery(dto, {
       searchFields: ['title', 'description'],
       allowedFields: POST_ALLOWED_FIELDS,
@@ -106,11 +120,12 @@ export class PostsService {
     return paginatedResponse(posts, total, dto.page ?? 1, dto.limit ?? 10);
   }
 
-  async findOne(id: string, branchId?: string) {
+  async findOne(id: string, branchId?: string, user?: RequestUser) {
     const post = await this.prisma.post.findFirst({
       where: {
         OR: [{ id }, { slug: id }],
         ...(branchId && { branchId }),
+        ...(!canSeeDrafts(user) && { status: 'PUBLISHED' as const }),
       },
       include: {
         author: {
@@ -127,7 +142,11 @@ export class PostsService {
     return post;
   }
 
-  async update(id: string, updatePostDto: UpdatePostDto) {
+  async update(
+    id: string,
+    updatePostDto: UpdatePostDto,
+    user: BranchScopedUser,
+  ) {
     const { contentBlocks, title, branchId, authorId, ...postData } =
       updatePostDto;
 
@@ -135,6 +154,8 @@ export class PostsService {
     if (!existingPost) {
       throw new NotFoundException(`Post with id ${id} not found`);
     }
+    assertBranchAccess(user, existingPost.branchId);
+    if (branchId) assertBranchAccess(user, branchId);
 
     const effectiveBranchId = branchId ?? existingPost.branchId;
     const effectiveAuthorId =
@@ -185,7 +206,16 @@ export class PostsService {
     }
   }
 
-  async remove(id: string) {
+  async remove(id: string, user: BranchScopedUser) {
+    const existing = await this.prisma.post.findUnique({
+      where: { id },
+      select: { branchId: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Post with id ${id} not found`);
+    }
+    assertBranchAccess(user, existing.branchId);
+
     try {
       const [deleteBlocks, deletedPost] = await this.prisma.$transaction([
         this.prisma.contentBlock.deleteMany({ where: { postId: id } }),

@@ -34,7 +34,16 @@ import {
 export class QuotationCreateService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Public (site / kiosk): only catalog studies, priced from the sheet. */
   async create(dto: CreateQuotationDto): Promise<QuotationWithItems> {
+    if (dto.website) {
+      throw new BadRequestException('Solicitud inválida');
+    }
+    if (dto.studies.some((study) => !study.id)) {
+      throw new BadRequestException(
+        'Solo se pueden cotizar estudios del catálogo',
+      );
+    }
     return this.createQuotation(dto, { requirePublicPriceSheet: true });
   }
 
@@ -85,7 +94,7 @@ export class QuotationCreateService {
         name: dto.name,
         lastName: dto.lastName,
         phoneNumber: dto.phoneNumber,
-        email: dto.email,
+        email: dto.email || undefined,
         subtotal: totals.subtotal,
         tax: totals.tax,
         total: totals.total,

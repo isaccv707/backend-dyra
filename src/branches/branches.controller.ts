@@ -20,6 +20,8 @@ import {
 import { BranchesService } from './branches.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
+import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import { Public } from 'src/auth/decorators/public.decorator';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 
@@ -43,7 +45,7 @@ export class BranchesController {
   @ApiOperation({
     summary: 'Listar sucursales',
     description:
-      'Devuelve las sucursales. Sin `isVisible` devuelve todas (panel admin); la página web debe enviar `isVisible=true`.',
+      'Devuelve las sucursales. Con sesión (panel admin) sin `isVisible` devuelve todas; sin sesión solo las visibles y sus hojas de precios públicas.',
   })
   @ApiQuery({
     name: 'isVisible',
@@ -57,8 +59,9 @@ export class BranchesController {
   findAll(
     @Query('isVisible', new ParseBoolPipe({ optional: true }))
     isVisible?: boolean,
+    @CurrentUser() user?: RequestUser,
   ) {
-    return this.branchesService.findAll(isVisible);
+    return this.branchesService.findAll(isVisible, !!user);
   }
 
   @ApiOperation({

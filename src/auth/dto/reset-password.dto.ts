@@ -1,10 +1,11 @@
-import { IsString, MinLength } from 'class-validator';
+import { IsString, MaxLength } from 'class-validator';
+import { StrongPassword } from './password-policy';
 
 export class ResetPasswordDto {
   @IsString()
+  @MaxLength(2000)
   resetToken: string;
 
-  @IsString()
-  @MinLength(6)
+  @StrongPassword()
   newPassword: string;
 }

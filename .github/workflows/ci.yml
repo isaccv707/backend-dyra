@@ -44,6 +44,16 @@ jobs:
           node-version-file: .nvmrc
           cache: yarn
       - run: yarn install --frozen-lockfile
+
+      # Fails on High/Critical advisories in production dependencies
+      # (exit code bitmask: 8 = high, 16 = critical). Patch transitive ones
+      # through package.json "resolutions".
+      - name: Dependency audit
+        run: |
+          set +e
+          yarn audit --groups dependencies --level high
+          code=$?
+          if [ $((code & 24)) -ne 0 ]; then exit 1; fi
       - run: npx prisma generate
       - run: yarn lint:check
       - run: yarn test

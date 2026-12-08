@@ -8,6 +8,10 @@ import { CreateBannerDto } from './dto/create-banner.dto';
 import { UpdateBannerDto } from './dto/update-banner.dto';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import { BannerPlacement, Prisma } from '@prisma/client';
+import {
+  assertBranchAccess,
+  BranchScopedUser,
+} from 'src/common/utils/branch-access.util';
 
 @Injectable()
 export class BannersService {
@@ -59,8 +63,9 @@ export class BannersService {
     });
   }
 
-  async create(dto: CreateBannerDto) {
+  async create(dto: CreateBannerDto, user: BranchScopedUser) {
     const { branchId, ...rest } = dto;
+    assertBranchAccess(user, branchId);
     const placement = rest.placement ?? BannerPlacement.HOME;
     const order = rest.order ?? 0;
     const isActive = rest.isActive ?? true;
@@ -113,8 +118,10 @@ export class BannersService {
     });
   }
 
-  async update(id: string, dto: UpdateBannerDto) {
+  async update(id: string, dto: UpdateBannerDto, user: BranchScopedUser) {
     const currentBanner = await this.findOne(id);
+    assertBranchAccess(user, currentBanner.branchId);
+    if (dto.branchId) assertBranchAccess(user, dto.branchId);
     const {
       order: newOrder,
       placement: newPlacement,
@@ -312,8 +319,9 @@ export class BannersService {
     return date;
   }
 
-  async remove(id: string) {
+  async remove(id: string, user: BranchScopedUser) {
     const banner = await this.findOne(id);
+    assertBranchAccess(user, banner.branchId);
 
     return this.prisma.$transaction(async (tx) => {
       await tx.banner.delete({ where: { id } });

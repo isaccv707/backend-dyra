@@ -1,6 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { Application } from 'express';
+import helmet from 'helmet';
 import { PrismaClientExceptionFilter } from './common/filters/prisma-client-exception.filter';
 import { registerBodyParsers } from './common/middleware/body-parsers';
 import { parseCorsOrigins } from './common/utils/cors.util';
@@ -18,6 +19,22 @@ export function configureApp(app: INestApplication) {
   // of proxy hops to trust (e.g. 1) so req.ip comes from X-Forwarded-For.
   const trustProxy = Number.parseInt(process.env.TRUST_PROXY ?? '', 10);
   if (trustProxy > 0) httpAdapterInstance.set('trust proxy', trustProxy);
+  httpAdapterInstance.disable('x-powered-by');
+  // Security headers (HSTS, nosniff, frame-ancestors…). The API serves JSON
+  // and PDFs only; the CSP is relaxed just enough for the Swagger UI.
+  httpAdapterInstance.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          'script-src': ["'self'", "'unsafe-inline'"],
+          'img-src': ["'self'", 'data:', 'https:'],
+          // JSON API (+ Swagger over plain http locally): nothing to upgrade.
+          'upgrade-insecure-requests': null,
+        },
+      },
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   registerBodyParsers(httpAdapterInstance);
 
   app.setGlobalPrefix('api');

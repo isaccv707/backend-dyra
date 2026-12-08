@@ -23,6 +23,8 @@ import { CreateBannerDto } from './dto/create-banner.dto';
 import { UpdateBannerDto } from './dto/update-banner.dto';
 import { BannerPlacement } from '@prisma/client';
 import { Public } from 'src/auth/decorators/public.decorator';
+import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import {
   AnyPermissions,
   Permissions,
@@ -85,7 +87,7 @@ export class BannersController {
   @ApiParam({ name: 'id', description: 'Identificador (UUID) del banner.' })
   @ApiResponse({ status: 200, description: 'Banner encontrado.' })
   @ApiResponse({ status: 404, description: 'Banner no encontrado.' })
-  @Public()
+  @ApiBearerAuth()
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.bannersService.findOne(id);
@@ -102,7 +104,7 @@ export class BannersController {
     description: 'Identificador de sucursal para filtrar banners.',
   })
   @ApiResponse({ status: 200, description: 'Listado de banners.' })
-  @Public()
+  @ApiBearerAuth()
   @Get()
   findAll(@Query('branchId') branchId?: string) {
     return this.bannersService.findAll(branchId);
@@ -116,8 +118,11 @@ export class BannersController {
   @ApiBearerAuth()
   @Permissions('banners:create')
   @Post()
-  create(@Body() createBannerDto: CreateBannerDto) {
-    return this.bannersService.create(createBannerDto);
+  create(
+    @Body() createBannerDto: CreateBannerDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.bannersService.create(createBannerDto, user);
   }
 
   @ApiOperation({
@@ -133,8 +138,9 @@ export class BannersController {
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateBannerDto: UpdateBannerDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.bannersService.update(id, updateBannerDto);
+    return this.bannersService.update(id, updateBannerDto, user);
   }
 
   @ApiOperation({
@@ -147,7 +153,10 @@ export class BannersController {
   @ApiBearerAuth()
   @Permissions('banners:delete')
   @Delete(':id')
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.bannersService.remove(id);
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.bannersService.remove(id, user);
   }
 }
