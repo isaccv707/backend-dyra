@@ -11741,6 +11741,7 @@
             "in": "query",
             "schema": {
               "minimum": 1,
+              "maximum": 1000,
               "default": 10,
               "type": "number"
             }
@@ -11750,6 +11751,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
