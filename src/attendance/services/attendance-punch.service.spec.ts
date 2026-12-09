@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
@@ -6,7 +7,11 @@ import {
 import { Test } from '@nestjs/testing';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
-import { AttendancePunchService } from './attendance-punch.service';
+import {
+  AttendancePunchService,
+  fitsBetween,
+} from './attendance-punch.service';
+import { AttendanceContextService } from './attendance-context.service';
 import { PunchAttendanceDto } from '../dto/punch-attendance.dto';
 
 const BRANCH_ID = '11111111-1111-4111-8111-111111111111';
@@ -45,8 +50,17 @@ const punchDto = (
   ...overrides,
 });
 
+const PHOTO_ID = `attendance/${'user-1'}/7c9e6679-7425-40de-944b-e07fc1f90ae7`;
+
 describe('AttendancePunchService', () => {
   let service: AttendancePunchService;
+  let context: {
+    getPolicy: jest.Mock;
+    getPolicies: jest.Mock;
+    findBranchSites: jest.Mock;
+    findRemoteBases: jest.Mock;
+    findAssignment: jest.Mock;
+  };
   let prisma: {
     $transaction: jest.Mock;
     $executeRaw: jest.Mock;
@@ -82,10 +96,34 @@ describe('AttendancePunchService', () => {
       },
     };
 
+    context = {
+      getPolicy: jest.fn().mockResolvedValue({
+        photoMode: 'OFF',
+        noteMode: 'OPTIONAL',
+        remoteRequiresBase: false,
+      }),
+      getPolicies: jest.fn().mockResolvedValue(
+        new Map([
+          [
+            BRANCH_ID,
+            {
+              photoMode: 'OFF',
+              noteMode: 'OPTIONAL',
+              remoteRequiresBase: false,
+            },
+          ],
+        ]),
+      ),
+      findBranchSites: jest.fn().mockResolvedValue([]),
+      findRemoteBases: jest.fn().mockResolvedValue([]),
+      findAssignment: jest.fn().mockResolvedValue(null),
+    };
+
     const moduleRef = await Test.createTestingModule({
       providers: [
         AttendancePunchService,
         { provide: PrismaService, useValue: prisma },
+        { provide: AttendanceContextService, useValue: context },
       ],
     }).compile();
     service = moduleRef.get(AttendancePunchService);
@@ -109,8 +147,136 @@ describe('AttendancePunchService', () => {
         branchId: BRANCH_ID,
         ipAddress: '10.0.0.1',
         userAgent: 'jest',
+        workMode: 'ONSITE',
+        zoneId: null,
       });
       expect(result!.recordedAt).toBeInstanceOf(Date);
+    });
+
+    it('stores the matched extra branch site', async () => {
+      context.findBranchSites.mockResolvedValue([
+        {
+          id: 'site-1',
+          kind: 'BRANCH_SITE',
+          name: 'Obra',
+          latitude: 20.673236,
+          longitude: -103.358964,
+          radiusM: 100,
+          branchId: BRANCH_ID,
+        },
+      ]);
+      const result = await service.punch(
+        punchDto({ latitude: 20.673236, longitude: -103.358964 }),
+        user,
+        {},
+      );
+      expect(result).toMatchObject({
+        status: 'VALID',
+        zoneId: 'site-1',
+        flags: [],
+      });
+    });
+
+    it('does not flag a remote day outside the branch', async () => {
+      context.findAssignment.mockResolvedValue({
+        workMode: 'REMOTE',
+        remoteWeekdays: [],
+      });
+      const result = await service.punch(
+        punchDto({ latitude: 20.673236, longitude: -103.358964 }),
+        user,
+        {},
+      );
+      expect(result).toMatchObject({
+        status: 'VALID',
+        workMode: 'REMOTE',
+        flags: [],
+      });
+    });
+
+    it('flags MISSING_EVIDENCE when a remote punch lacks the required note', async () => {
+      context.findAssignment.mockResolvedValue({
+        workMode: 'REMOTE',
+        remoteWeekdays: [],
+      });
+      context.getPolicy.mockResolvedValue({
+        photoMode: 'OFF',
+        noteMode: 'REQUIRED_WHEN_FLAGGED',
+        remoteRequiresBase: false,
+      });
+      const result = await service.punch(punchDto(), user, {});
+      expect(result).toMatchObject({
+        status: 'FLAGGED',
+        flags: ['MISSING_EVIDENCE'],
+      });
+    });
+
+    it('rejects a punch without the photo the branch always asks for (400)', async () => {
+      context.getPolicy.mockResolvedValue({
+        photoMode: 'ALWAYS',
+        noteMode: 'OFF',
+        remoteRequiresBase: false,
+      });
+      await expect(service.punch(punchDto(), user, {})).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('stores an own photo', async () => {
+      const result = await service.punch(
+        punchDto({ photoPublicId: PHOTO_ID }),
+        user,
+        {},
+      );
+      expect(result).toMatchObject({ photoPublicId: PHOTO_ID });
+    });
+
+    it('rejects a photo id issued to another user (400)', async () => {
+      await expect(
+        service.punch(
+          punchDto({
+            photoPublicId:
+              'attendance/user-2/7c9e6679-7425-40de-944b-e07fc1f90ae7',
+          }),
+          user,
+          {},
+        ),
+      ).rejects.toThrow('La foto no corresponde a tu usuario');
+      await expect(
+        service.punch(
+          punchDto({ photoPublicId: 'safeguards/device-x-signed' }),
+          user,
+          {},
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('lets an open session start and end a pause', async () => {
+      const checkIn = {
+        type: 'CHECK_IN',
+        recordedAt: new Date(Date.now() - 3 * HOUR),
+      };
+      prisma.attendanceRecord.findFirst.mockResolvedValue(checkIn);
+      await expect(
+        service.punch(punchDto({ type: 'BREAK_START' }), user, {}),
+      ).resolves.toMatchObject({ type: 'BREAK_START' });
+
+      prisma.attendanceRecord.findFirst
+        .mockResolvedValueOnce({
+          type: 'BREAK_START',
+          recordedAt: new Date(Date.now() - HOUR),
+        })
+        .mockResolvedValueOnce(checkIn);
+      await expect(
+        service.punch(punchDto({ type: 'BREAK_END' }), user, {}),
+      ).resolves.toMatchObject({ type: 'BREAK_END' });
+    });
+
+    it('rejects a pause without an open session (409)', async () => {
+      await expect(
+        service.punch(punchDto({ type: 'BREAK_START' }), user, {}),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('stores FLAGGED instead of rejecting outside the geofence', async () => {
@@ -170,7 +336,16 @@ describe('AttendancePunchService', () => {
       const status = await service.getStatus(user);
       expect(status).toMatchObject({
         nextType: 'CHECK_OUT',
+        allowedTypes: ['BREAK_START', 'CHECK_OUT'],
+        dayState: 'WORKING',
         openSince: recordedAt,
+        workMode: 'ONSITE',
+        todayMode: 'ONSITE',
+      });
+      expect(status.branches[0]).toMatchObject({
+        id: BRANCH_ID,
+        sites: [],
+        policy: { photoMode: 'OFF' },
       });
       expect(prisma.branch.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -289,5 +464,38 @@ describe('AttendancePunchService', () => {
         service.adjust(RECORD_ID, { reason: 'Me equivoqué' }, user),
       ).rejects.toThrow(ForbiddenException);
     });
+  });
+});
+
+describe('fitsBetween', () => {
+  const at = new Date('2026-11-13T18:00:00Z');
+  const ref = (
+    type: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_START' | 'BREAK_END',
+    hours: number,
+  ) => ({
+    type,
+    recordedAt: new Date(at.getTime() + hours * HOUR),
+  });
+
+  it('fits a forgotten pause end inside a session', () => {
+    expect(
+      fitsBetween(ref('BREAK_START', -1), 'BREAK_END', at, ref('CHECK_OUT', 2)),
+    ).toBe(true);
+  });
+
+  it('rejects a second check-in inside an open session', () => {
+    expect(fitsBetween(ref('CHECK_IN', -2), 'CHECK_IN', at, null)).toBe(false);
+  });
+
+  it('allows a check-in after a forgotten (stale) session', () => {
+    expect(fitsBetween(ref('BREAK_START', -20), 'CHECK_IN', at, null)).toBe(
+      true,
+    );
+  });
+
+  it('rejects a pause right before a check-in of the same session', () => {
+    expect(
+      fitsBetween(ref('CHECK_OUT', -1), 'BREAK_START', at, ref('CHECK_IN', 1)),
+    ).toBe(false);
   });
 });

@@ -21,3 +21,20 @@ export const MAX_RANGE_DAYS = 93;
 
 /** Default range (days, today included) when `from`/`to` are omitted. */
 export const DEFAULT_RANGE_DAYS = 7;
+
+/** Zone radius bounds (meters), same as the branch geofence. */
+export const MIN_ZONE_RADIUS_M = 20;
+export const MAX_ZONE_RADIUS_M = 5000;
+
+/** Policy applied to a branch without an AttendancePolicy row. */
+export const ATTENDANCE_POLICY_DEFAULTS = {
+  photoMode: 'OFF',
+  noteMode: 'REQUIRED_WHEN_FLAGGED',
+  remoteRequiresBase: false,
+} as const;
+
+/** Cloudinary folder of punch selfies: `attendance/<userId>/<uuid>`. */
+export const ATTENDANCE_PHOTO_FOLDER = 'attendance';
+
+/** Max users per bulk work-mode assignment. */
+export const MAX_BULK_ASSIGNMENT_USERS = 200;

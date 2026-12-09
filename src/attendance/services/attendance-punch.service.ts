@@ -6,11 +6,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  AttendanceFlag,
   AttendanceSource,
   AttendanceStatus,
   AttendanceType,
+  DayWorkMode,
   Prisma,
+  WorkMode,
 } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import { assertBranchAccess } from 'src/common/utils/branch-access.util';
@@ -21,7 +25,25 @@ import {
 } from '../dto/manual-attendance.dto';
 import { PunchAttendanceDto } from '../dto/punch-attendance.dto';
 import { ATTENDANCE_RECORD_INCLUDE } from '../attendance.shared';
-import { evaluateLocation, nextPunchType } from '../utils/punch-rules.util';
+import { ATTENDANCE_PHOTO_FOLDER, MAX_SHIFT_MS } from '../attendance.constants';
+import {
+  branchCenterZone,
+  evaluateLocation,
+  GeoZone,
+} from '../utils/punch-rules.util';
+import {
+  canFollow,
+  PunchRef,
+  punchState,
+  sequenceErrorMessage,
+} from '../utils/punch-sequence.util';
+import { resolveDayMode } from '../utils/day-mode.util';
+import { checkEvidence, EvidenceKind } from '../utils/evidence.util';
+import { toLocalDate } from '../utils/work-sessions.util';
+import {
+  AttendanceContextService,
+  toGeoZone,
+} from './attendance-context.service';
 
 export interface PunchRequestMeta {
   ipAddress?: string | null;
@@ -37,40 +59,92 @@ const BRANCH_GEOFENCE_SELECT = {
 } satisfies Prisma.BranchSelect;
 
 const SEQUENCE_ERROR =
-  'La checada rompe la secuencia de entradas y salidas del usuario';
+  'La checada rompe la secuencia de entradas, pausas y salidas del usuario';
+
+const EVIDENCE_LABEL: Record<EvidenceKind, string> = {
+  photo: 'una foto',
+  note: 'un comentario',
+};
+
+export type AttendanceDayState = 'OFF' | 'WORKING' | 'ON_BREAK' | 'FINISHED';
+
+/** `attendance/<userId>/<uuid>`: the only selfie ids a user may attach. */
+export function ownsAttendancePhoto(userId: string, publicId: string) {
+  const prefix = `${ATTENDANCE_PHOTO_FOLDER}/${userId}/`;
+  return (
+    publicId.startsWith(prefix) && isUUID(publicId.slice(prefix.length), 4)
+  );
+}
 
 /** Punches (self and manual) and supervisor review. */
 @Injectable()
 export class AttendancePunchService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly context: AttendanceContextService,
+  ) {}
 
   async getStatus(user: RequestUser) {
     const now = new Date();
+    const today = toLocalDate(now);
     const branchIds = user.branches.map((b) => b.id);
 
-    const [last, branches] = await Promise.all([
-      this.prisma.attendanceRecord.findFirst({
-        where: { userId: user.id },
-        orderBy: { recordedAt: 'desc' },
-        include: ATTENDANCE_RECORD_INCLUDE,
-      }),
-      this.prisma.branch.findMany({
-        where: {
-          isActive: true,
-          ...(branchIds.length > 0 && { id: { in: branchIds } }),
-        },
-        select: BRANCH_GEOFENCE_SELECT,
-        orderBy: { name: 'asc' },
-      }),
+    const [last, lastCheckIn, branches, assignment, remoteBases] =
+      await Promise.all([
+        this.prisma.attendanceRecord.findFirst({
+          where: { userId: user.id },
+          orderBy: { recordedAt: 'desc' },
+          include: ATTENDANCE_RECORD_INCLUDE,
+        }),
+        this.findLastCheckIn(this.prisma, user.id),
+        this.prisma.branch.findMany({
+          where: {
+            isActive: true,
+            ...(branchIds.length > 0 && { id: { in: branchIds } }),
+          },
+          select: BRANCH_GEOFENCE_SELECT,
+          orderBy: { name: 'asc' },
+        }),
+        this.context.findAssignment(user.id, today),
+        this.context.findRemoteBases(user.id),
+      ]);
+
+    const ids = branches.map((b) => b.id);
+    const [sites, policies] = await Promise.all([
+      this.context.findBranchSites(ids),
+      this.context.getPolicies(ids),
     ]);
 
-    const nextType = nextPunchType(last, now);
+    const state = punchState(last, lastCheckIn, now);
+    const finishedToday =
+      last?.type === AttendanceType.CHECK_OUT &&
+      toLocalDate(last.recordedAt) === today;
+    const dayState: AttendanceDayState = state.onBreak
+      ? 'ON_BREAK'
+      : state.openSince
+        ? 'WORKING'
+        : finishedToday
+          ? 'FINISHED'
+          : 'OFF';
+
     return {
-      nextType,
+      /** @deprecated use allowedTypes. */
+      nextType: state.allowedTypes.includes(AttendanceType.CHECK_OUT)
+        ? AttendanceType.CHECK_OUT
+        : AttendanceType.CHECK_IN,
+      allowedTypes: state.allowedTypes,
+      dayState,
       lastRecord: last,
-      openSince:
-        nextType === AttendanceType.CHECK_OUT ? last!.recordedAt : null,
-      branches,
+      openSince: state.openSince,
+      workMode: assignment?.workMode ?? WorkMode.ONSITE,
+      remoteWeekdays: assignment?.remoteWeekdays ?? [],
+      todayMode: resolveDayMode(assignment, today),
+      branches: branches.map((b) => ({
+        ...b,
+        sites: sites.filter((z) => z.branchId === b.id),
+        policy: policies.get(b.id)!,
+      })),
+      remoteBases,
     };
   }
 
@@ -82,27 +156,71 @@ export class AttendancePunchService {
     assertBranchAccess(user, dto.branchId);
     const branch = await this.findActiveBranch(dto.branchId);
 
+    const photoPublicId = dto.photoPublicId ?? null;
+    if (photoPublicId && !ownsAttendancePhoto(user.id, photoPublicId)) {
+      throw new BadRequestException('La foto no corresponde a tu usuario');
+    }
+
     const now = new Date();
+    const today = toLocalDate(now);
+    const [policy, sites, remoteBases, assignment] = await Promise.all([
+      this.context.getPolicy(branch.id),
+      this.context.findBranchSites([branch.id]),
+      this.context.findRemoteBases(user.id),
+      this.context.findAssignment(user.id, today),
+    ]);
+    const mode = resolveDayMode(assignment, today);
+
+    const center = branchCenterZone(branch);
+    const branchZones: GeoZone[] = [
+      ...(center ? [center] : []),
+      ...sites.map(toGeoZone),
+    ];
     const clientTimestamp = dto.clientTimestamp
       ? new Date(dto.clientTimestamp)
       : null;
-    const location = evaluateLocation(branch, { ...dto, clientTimestamp }, now);
+    const location = evaluateLocation(
+      {
+        mode,
+        branchZones,
+        remoteBases: remoteBases.map(toGeoZone),
+        remoteRequiresBase: policy.remoteRequiresBase,
+      },
+      { ...dto, clientTimestamp },
+      now,
+    );
+
+    const notes = dto.notes?.trim() || null;
+    const evidence = checkEvidence(policy, {
+      hasPhoto: !!photoPublicId,
+      hasNote: !!notes,
+      needsReview: location.flags.length > 0 || mode === DayWorkMode.REMOTE,
+    });
+    if (evidence.rejected.length > 0) {
+      throw new BadRequestException(
+        `La sucursal pide ${evidence.rejected.map((k) => EVIDENCE_LABEL[k]).join(' y ')} en cada checada`,
+      );
+    }
+    const flags: AttendanceFlag[] = [
+      ...location.flags,
+      ...(evidence.missing.length > 0 ? [AttendanceFlag.MISSING_EVIDENCE] : []),
+    ];
 
     try {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockUser(tx, user.id);
 
-        const last = await tx.attendanceRecord.findFirst({
-          where: { userId: user.id },
-          orderBy: { recordedAt: 'desc' },
-          select: { type: true, recordedAt: true },
-        });
-        if (nextPunchType(last, now) !== dto.type) {
-          throw new ConflictException(
-            dto.type === AttendanceType.CHECK_IN
-              ? 'Ya tienes una entrada registrada. Registra tu salida primero.'
-              : 'No tienes una entrada abierta. Registra tu entrada primero.',
-          );
+        const [last, lastCheckIn] = await Promise.all([
+          tx.attendanceRecord.findFirst({
+            where: { userId: user.id },
+            orderBy: { recordedAt: 'desc' },
+            select: { type: true, recordedAt: true },
+          }),
+          this.findLastCheckIn(tx, user.id),
+        ]);
+        const state = punchState(last, lastCheckIn, now);
+        if (!state.allowedTypes.includes(dto.type)) {
+          throw new ConflictException(sequenceErrorMessage(dto.type, state));
         }
 
         return tx.attendanceRecord.create({
@@ -110,7 +228,7 @@ export class AttendancePunchService {
             type: dto.type,
             source: AttendanceSource.DEVICE,
             status:
-              location.flags.length > 0
+              flags.length > 0
                 ? AttendanceStatus.FLAGGED
                 : AttendanceStatus.VALID,
             recordedAt: now,
@@ -120,8 +238,11 @@ export class AttendancePunchService {
             accuracyM: dto.accuracyM,
             distanceM: location.distanceM,
             withinGeofence: location.withinGeofence,
-            flags: location.flags,
-            notes: dto.notes?.trim() || null,
+            flags,
+            workMode: mode,
+            zoneId: location.zone?.id ?? null,
+            photoPublicId,
+            notes,
             ipAddress: meta.ipAddress ?? null,
             userAgent: meta.userAgent?.slice(0, 500) ?? null,
             userId: user.id,
@@ -156,7 +277,7 @@ export class AttendancePunchService {
           dto.userId,
           recordedAt,
         );
-        if (prev?.type === dto.type || next?.type === dto.type) {
+        if (!fitsBetween(prev, dto.type, recordedAt, next)) {
           throw new ConflictException(SEQUENCE_ERROR);
         }
 
@@ -246,6 +367,18 @@ export class AttendancePunchService {
     }
   }
 
+  /** Latest CHECK_IN of the user (start of the possibly open session). */
+  private findLastCheckIn(
+    db: PrismaService | Prisma.TransactionClient,
+    userId: string,
+  ) {
+    return db.attendanceRecord.findFirst({
+      where: { userId, type: AttendanceType.CHECK_IN },
+      orderBy: { recordedAt: 'desc' },
+      select: { type: true, recordedAt: true },
+    });
+  }
+
   /** Serializes punches of one user (double click, two tabs). */
   private async lockUser(tx: Prisma.TransactionClient, userId: string) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`attendance:${userId}`}))`;
@@ -311,4 +444,31 @@ export class AttendancePunchService {
       throw new BadRequestException('La checada no puede estar en el futuro');
     }
   }
+}
+
+/**
+ * Whether a punch of `type` at `at` fits between its neighbours. A neighbour
+ * more than MAX_SHIFT_MS away is a closed (forgotten) session boundary: after
+ * it, or before a later CHECK_IN, only a CHECK_IN / anything may follow.
+ */
+export function fitsBetween(
+  prev: PunchRef | null,
+  type: AttendanceType,
+  at: Date,
+  next: PunchRef | null,
+): boolean {
+  const prevStale =
+    !!prev && at.getTime() - prev.recordedAt.getTime() > MAX_SHIFT_MS;
+  const fitsPrev =
+    canFollow(prev?.type, type) ||
+    (prevStale && type === AttendanceType.CHECK_IN);
+
+  const nextStale =
+    !!next && next.recordedAt.getTime() - at.getTime() > MAX_SHIFT_MS;
+  const fitsNext =
+    !next ||
+    canFollow(type, next.type) ||
+    (nextStale && next.type === AttendanceType.CHECK_IN);
+
+  return fitsPrev && fitsNext;
 }

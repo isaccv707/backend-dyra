@@ -14,7 +14,7 @@ import {
 } from 'class-validator';
 
 export class PunchAttendanceDto {
-  /** CHECK_IN (entrada) o CHECK_OUT (salida). */
+  /** CHECK_IN (entrada), BREAK_START/BREAK_END (pausa) o CHECK_OUT (salida). */
   @ApiProperty({ enum: AttendanceType, enumName: 'AttendanceType' })
   @IsEnum(AttendanceType)
   type!: AttendanceType;
@@ -48,6 +48,15 @@ export class PunchAttendanceDto {
   @IsOptional()
   @IsDateString()
   clientTimestamp?: string;
+
+  /**
+   * Selfie subida a Cloudinary con la firma de `POST /attendance/me/photo-signature`
+   * (`attendance/<userId>/<uuid>`). Otro id → 400.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  photoPublicId?: string;
 
   /** Comentario opcional (p. ej. motivo de checar fuera de la sucursal). */
   @IsOptional()

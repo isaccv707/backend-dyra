@@ -1,9 +1,8 @@
-import { AttendanceFlag, AttendanceType } from '@prisma/client';
+import { AttendanceFlag, DayWorkMode } from '@prisma/client';
 import {
   MAX_ACCURACY_M,
   MAX_ACCURACY_TOLERANCE_M,
   MAX_CLOCK_SKEW_MS,
-  MAX_SHIFT_MS,
 } from '../attendance.constants';
 import { distanceInMeters } from './geo.util';
 
@@ -13,6 +12,18 @@ export interface BranchGeofence {
   geofenceRadiusM: number;
 }
 
+export type GeoZoneKind = 'BRANCH_CENTER' | 'BRANCH_SITE' | 'REMOTE_BASE';
+
+/** A circle where punching is authorized. `id` is null for the branch center. */
+export interface GeoZone {
+  id: string | null;
+  kind: GeoZoneKind;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radiusM: number;
+}
+
 export interface PunchReading {
   latitude: number;
   longitude: number;
@@ -20,33 +31,99 @@ export interface PunchReading {
   clientTimestamp?: Date | null;
 }
 
+export interface LocationContext {
+  mode: DayWorkMode;
+  /** Branch center (if configured) + active BRANCH_SITE zones. */
+  branchZones: GeoZone[];
+  /** Active REMOTE_BASE zones of the user. */
+  remoteBases: GeoZone[];
+  /** Remote punches must fall inside a remote base (when the user has one). */
+  remoteRequiresBase: boolean;
+}
+
 export interface LocationCheck {
+  /** Distance to the matched zone, or to the nearest one when outside all. */
   distanceM: number | null;
+  /** null when there was no zone to compare against. */
   withinGeofence: boolean | null;
+  /** Matched zone (null when outside every zone or none configured). */
+  zone: GeoZone | null;
   flags: AttendanceFlag[];
 }
 
+/** Branch center as a zone, when the branch has coordinates. */
+export function branchCenterZone(
+  branch: BranchGeofence & { name: string },
+): GeoZone | null {
+  if (branch.latitude === null || branch.longitude === null) return null;
+  return {
+    id: null,
+    kind: 'BRANCH_CENTER',
+    name: branch.name,
+    latitude: branch.latitude,
+    longitude: branch.longitude,
+    radiusM: branch.geofenceRadiusM,
+  };
+}
+
+interface ZoneMatch {
+  nearest: { zone: GeoZone; distanceM: number } | null;
+  matched: { zone: GeoZone; distanceM: number } | null;
+}
+
+function matchZones(zones: GeoZone[], reading: PunchReading): ZoneMatch {
+  const tolerance = Math.min(reading.accuracyM, MAX_ACCURACY_TOLERANCE_M);
+  let nearest: ZoneMatch['nearest'] = null;
+  let matched: ZoneMatch['matched'] = null;
+
+  for (const zone of zones) {
+    const distanceM = distanceInMeters(zone, reading);
+    if (!nearest || distanceM < nearest.distanceM) {
+      nearest = { zone, distanceM };
+    }
+    // Inside several: keep the one whose center is closest.
+    if (
+      distanceM <= zone.radiusM + tolerance &&
+      (!matched || distanceM < matched.distanceM)
+    ) {
+      matched = { zone, distanceM };
+    }
+  }
+  return { nearest, matched };
+}
+
+const round1 = (value: number) => Math.round(value * 10) / 10;
+
 /**
- * Compares a reading with the branch geofence. Never rejects: anything odd is
- * returned as flags so a supervisor can review it.
+ * Compares a reading with the authorized zones of the day. Never rejects:
+ * anything odd is returned as flags so a supervisor can review it.
+ * - ONSITE: inside the branch center or one of its sites, else OUTSIDE_GEOFENCE.
+ * - REMOTE: anywhere is fine; with `remoteRequiresBase` and at least one remote
+ *   base, outside every base and branch zone → OUTSIDE_GEOFENCE.
  */
 export function evaluateLocation(
-  branch: BranchGeofence,
+  context: LocationContext,
   reading: PunchReading,
   now: Date,
 ): LocationCheck {
   const flags: AttendanceFlag[] = [];
-  let distanceM: number | null = null;
-  let withinGeofence: boolean | null = null;
+  const remote = context.mode === DayWorkMode.REMOTE;
+  const zones = remote
+    ? [...context.remoteBases, ...context.branchZones]
+    : context.branchZones;
 
-  if (branch.latitude !== null && branch.longitude !== null) {
-    distanceM = distanceInMeters(
-      { latitude: branch.latitude, longitude: branch.longitude },
-      reading,
-    );
-    const tolerance = Math.min(reading.accuracyM, MAX_ACCURACY_TOLERANCE_M);
-    withinGeofence = distanceM <= branch.geofenceRadiusM + tolerance;
-    if (!withinGeofence) flags.push(AttendanceFlag.OUTSIDE_GEOFENCE);
+  const { nearest, matched } = matchZones(zones, reading);
+  const hit = matched ?? nearest;
+
+  let withinGeofence: boolean | null = null;
+  if (zones.length > 0) {
+    withinGeofence = matched !== null;
+    const mustBeInside = remote
+      ? context.remoteRequiresBase && context.remoteBases.length > 0
+      : true;
+    if (!withinGeofence && mustBeInside) {
+      flags.push(AttendanceFlag.OUTSIDE_GEOFENCE);
+    }
   }
 
   if (reading.accuracyM > MAX_ACCURACY_M) {
@@ -62,27 +139,9 @@ export function evaluateLocation(
   }
 
   return {
-    distanceM: distanceM === null ? null : Math.round(distanceM * 10) / 10,
+    distanceM: hit ? round1(hit.distanceM) : null,
     withinGeofence,
+    zone: matched?.zone ?? null,
     flags,
   };
-}
-
-export interface LastPunch {
-  type: AttendanceType;
-  recordedAt: Date;
-}
-
-/**
- * What the user can punch now: CHECK_OUT only while a check-in is open and
- * younger than MAX_SHIFT_MS (an older one counts as forgotten).
- */
-export function nextPunchType(
-  last: LastPunch | null,
-  now: Date,
-): AttendanceType {
-  const hasOpenCheckIn =
-    last?.type === AttendanceType.CHECK_IN &&
-    now.getTime() - last.recordedAt.getTime() <= MAX_SHIFT_MS;
-  return hasOpenCheckIn ? AttendanceType.CHECK_OUT : AttendanceType.CHECK_IN;
 }

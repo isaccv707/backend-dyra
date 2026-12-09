@@ -4,6 +4,10 @@ import {
   AttendanceSource,
   AttendanceStatus,
   AttendanceType,
+  AttendanceZoneKind,
+  DayWorkMode,
+  EvidenceMode,
+  WorkMode,
 } from '@prisma/client';
 
 /**
@@ -40,6 +44,13 @@ export class AttendanceRecordDto {
     isArray: true,
   })
   flags!: AttendanceFlag[];
+  /** Modalidad del día al checar; null en checadas anteriores a modalidades (= presencial) y manuales. */
+  @ApiProperty({ enum: DayWorkMode, enumName: 'DayWorkMode', nullable: true })
+  workMode!: DayWorkMode | null;
+  /** Zona extra donde se checó; null = centro de la sucursal o ninguna. */
+  zoneId!: string | null;
+  /** Selfie privada; verla con `GET /attendance/records/:id/photo`. */
+  photoPublicId!: string | null;
   ipAddress!: string | null;
   userAgent!: string | null;
   notes!: string | null;
@@ -56,6 +67,7 @@ export class AttendanceRecordDto {
   branch!: AttendanceRefDto;
   createdBy!: AttendanceRefDto | null;
   adjustedBy!: AttendanceRefDto | null;
+  zone!: AttendanceRefDto | null;
 }
 
 export class PaginatedAttendanceRecordsDto {
@@ -74,16 +86,69 @@ export class AttendanceBranchGeofenceDto {
   geofenceRadiusM!: number;
 }
 
+export class AttendanceZoneGeoDto {
+  id!: string;
+  @ApiProperty({ enum: AttendanceZoneKind, enumName: 'AttendanceZoneKind' })
+  kind!: AttendanceZoneKind;
+  name!: string;
+  latitude!: number;
+  longitude!: number;
+  radiusM!: number;
+  branchId!: string;
+}
+
+export class AttendancePolicyRulesDto {
+  @ApiProperty({ enum: EvidenceMode, enumName: 'EvidenceMode' })
+  photoMode!: EvidenceMode;
+  @ApiProperty({ enum: EvidenceMode, enumName: 'EvidenceMode' })
+  noteMode!: EvidenceMode;
+  remoteRequiresBase!: boolean;
+}
+
+export class AttendanceStatusBranchDto extends AttendanceBranchGeofenceDto {
+  /** Zonas extra activas de la sucursal. */
+  sites!: AttendanceZoneGeoDto[];
+  /** Reglas de evidencia de la sucursal (o las de por defecto). */
+  policy!: AttendancePolicyRulesDto;
+}
+
 export class AttendanceStatusDto {
-  /** Lo que el usuario puede registrar ahora. */
+  /** @deprecated Usa `allowedTypes`. CHECK_OUT mientras hay jornada abierta. */
   @ApiProperty({ enum: AttendanceType, enumName: 'AttendanceType' })
   nextType!: AttendanceType;
+  /** Lo que el usuario puede registrar ahora. */
+  @ApiProperty({
+    enum: AttendanceType,
+    enumName: 'AttendanceType',
+    isArray: true,
+  })
+  allowedTypes!: AttendanceType[];
+  /** OFF sin jornada, WORKING en jornada, ON_BREAK en pausa, FINISHED ya salió hoy. */
+  @ApiProperty({ enum: ['OFF', 'WORKING', 'ON_BREAK', 'FINISHED'] })
+  dayState!: 'OFF' | 'WORKING' | 'ON_BREAK' | 'FINISHED';
   /** Última checada del usuario (cualquier sucursal). */
   lastRecord!: AttendanceRecordDto | null;
-  /** Hora de la entrada abierta, si la hay. */
+  /** Hora de la entrada de la jornada abierta, si la hay. */
   openSince!: Date | null;
-  /** Sucursales donde puede checar, con su geocerca. */
-  branches!: AttendanceBranchGeofenceDto[];
+  /** Modalidad asignada (sin asignación = ONSITE). */
+  @ApiProperty({ enum: WorkMode, enumName: 'WorkMode' })
+  workMode!: WorkMode;
+  /** HYBRID: días remotos (0 = domingo). */
+  remoteWeekdays!: number[];
+  /** Modalidad efectiva de hoy. */
+  @ApiProperty({ enum: DayWorkMode, enumName: 'DayWorkMode' })
+  todayMode!: DayWorkMode;
+  /** Sucursales donde puede checar, con geocerca, zonas y política. */
+  branches!: AttendanceStatusBranchDto[];
+  /** Puntos base remotos autorizados del usuario. */
+  remoteBases!: AttendanceZoneGeoDto[];
+}
+
+export class WorkBreakDto {
+  start!: AttendanceRecordDto;
+  /** null mientras la pausa sigue abierta (o nunca se cerró). */
+  end!: AttendanceRecordDto | null;
+  minutes!: number;
 }
 
 export class WorkSessionDto {
@@ -91,11 +156,18 @@ export class WorkSessionDto {
   date!: string;
   checkIn!: AttendanceRecordDto | null;
   checkOut!: AttendanceRecordDto | null;
+  breaks!: WorkBreakDto[];
+  /** Entrada a salida, pausas incluidas. */
+  grossMinutes!: number;
+  breakMinutes!: number;
+  /** grossMinutes - breakMinutes. */
   workedMinutes!: number;
   /** Falta la entrada o la salida. */
   incomplete!: boolean;
   /** Entrada abierta que aún puede cerrarse. */
   inProgress!: boolean;
+  /** En curso y con una pausa abierta. */
+  onBreak!: boolean;
 }
 
 export class MyAttendanceDto {
@@ -112,6 +184,7 @@ export class AttendanceDayRowDto {
   firstCheckIn!: Date | null;
   lastCheckOut!: Date | null;
   workedMinutes!: number;
+  breakMinutes!: number;
   sessions!: number;
   incomplete!: boolean;
   inProgress!: boolean;
@@ -138,4 +211,62 @@ export class AttendanceUserOptionDto {
   id!: string;
   name!: string;
   email!: string;
+}
+
+export class AttendanceZoneDto extends AttendanceZoneGeoDto {
+  isActive!: boolean;
+  userId!: string | null;
+  createdById!: string;
+  createdAt!: Date;
+  updatedAt!: Date;
+  branch!: AttendanceRefDto;
+  user!: AttendanceRefDto | null;
+}
+
+export class AttendancePolicyDto extends AttendancePolicyRulesDto {
+  branchId!: string;
+  /** true = la sucursal no tiene política guardada (valores por defecto). */
+  isDefault!: boolean;
+}
+
+export class WorkAssignmentDto {
+  id!: string;
+  @ApiProperty({ enum: WorkMode, enumName: 'WorkMode' })
+  workMode!: WorkMode;
+  remoteWeekdays!: number[];
+  /** YYYY-MM-DD */
+  effectiveFrom!: string;
+  /** YYYY-MM-DD; null = vigente sin fin. */
+  effectiveTo!: string | null;
+}
+
+export class WorkAssignmentRowDto {
+  user!: AttendanceUserOptionDto;
+  /** Vigente hoy; null = presencial por defecto. */
+  current!: WorkAssignmentDto | null;
+  /** Programada a partir de un día futuro. */
+  upcoming!: WorkAssignmentDto | null;
+}
+
+export class BulkWorkAssignmentResultDto {
+  updated!: number;
+}
+
+export class SignedPhotoUploadDto {
+  cloudName!: string;
+  apiKey!: string;
+  timestamp!: number;
+  signature!: string;
+  publicId!: string;
+  @ApiProperty({ enum: ['authenticated'] })
+  type!: 'authenticated';
+  @ApiProperty({ enum: ['image'] })
+  resourceType!: 'image';
+  /** Enviar tal cual a Cloudinary (`allowed_formats`). */
+  allowedFormats!: string;
+}
+
+export class SignedUrlDto {
+  url!: string;
+  expiresAt!: Date;
 }

@@ -17,6 +17,7 @@ import {
 } from './services/attendance-punch.service';
 import { AttendanceQueryService } from './services/attendance-query.service';
 import { AttendanceExportService } from './services/attendance-export.service';
+import { AttendanceEvidenceService } from './services/attendance-evidence.service';
 
 /** Logic-free façade: the controller only talks to this service. */
 @Injectable()
@@ -25,7 +26,16 @@ export class AttendanceService {
     private readonly punches: AttendancePunchService,
     private readonly query: AttendanceQueryService,
     private readonly exporter: AttendanceExportService,
+    private readonly evidence: AttendanceEvidenceService,
   ) {}
+
+  createPhotoSignature(user: RequestUser) {
+    return this.evidence.createPhotoSignature(user);
+  }
+
+  getPhotoUrl(recordId: string, user: RequestUser) {
+    return this.evidence.getPhotoUrl(recordId, user);
+  }
 
   getStatus(user: RequestUser) {
     return this.punches.getStatus(user);

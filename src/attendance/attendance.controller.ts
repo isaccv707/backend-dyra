@@ -33,6 +33,8 @@ import {
   AttendanceUserOptionDto,
   MyAttendanceDto,
   PaginatedAttendanceRecordsDto,
+  SignedPhotoUploadDto,
+  SignedUrlDto,
 } from './dto/attendance-response.dto';
 import {
   AttendanceRangeDto,
@@ -80,13 +82,13 @@ export class AttendanceController {
   @ApiOperation({
     summary: 'Registrar entrada o salida',
     description:
-      'Guarda la checada con la hora del servidor y la ubicación del navegador. Nunca se rechaza por ubicación: si está fuera de la geocerca, con baja precisión o con el reloj desfasado queda FLAGGED para revisión.',
+      'Entrada, pausa, regreso o salida con la hora del servidor y la ubicación del navegador. Nunca se rechaza por ubicación: fuera de las zonas autorizadas (presencial), baja precisión, reloj desfasado o sin la evidencia pedida por la política queda FLAGGED. En modalidad remota no se marca fuera de zona (salvo política `remoteRequiresBase`). 400 si la política pide foto/comentario siempre y no vienen.',
   })
   @ApiResponse({ status: 201, type: AttendanceRecordDto })
   @ApiResponse({
     status: 409,
     description:
-      'La checada no corresponde (entrada duplicada o salida sin entrada).',
+      'La checada no corresponde a la secuencia (entrada duplicada, salida sin entrada, pausa sin jornada…).',
   })
   @ApiResponse({ status: 429, description: 'Demasiadas checadas seguidas.' })
   @Permissions('attendance:check')
@@ -100,6 +102,37 @@ export class AttendanceController {
     @Headers('user-agent') userAgent?: string,
   ) {
     return this.attendanceService.punch(dto, user, { ipAddress, userAgent });
+  }
+
+  @ApiOperation({
+    summary: 'Firma para subir selfie',
+    description:
+      'Firma de Cloudinary para subir una foto privada (`authenticated`, jpg/png/webp) a `attendance/<userId>/<uuid>`. Se adjunta en `POST /attendance/punch` como `photoPublicId`.',
+  })
+  @ApiResponse({ status: 201, type: SignedPhotoUploadDto })
+  @Permissions('attendance:check')
+  @UseGuards(UserThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('me/photo-signature')
+  createPhotoSignature(@CurrentUser() user: RequestUser) {
+    return this.attendanceService.createPhotoSignature(user);
+  }
+
+  @ApiOperation({
+    summary: 'Ver selfie de una checada',
+    description:
+      'URL temporal (5 min) de la foto. Limitado a las sucursales del usuario.',
+  })
+  @ApiParam({ name: 'id', description: 'Identificador de la checada.' })
+  @ApiResponse({ status: 200, type: SignedUrlDto })
+  @ApiResponse({ status: 404, description: 'Sin foto o checada inexistente.' })
+  @Permissions('attendance:read')
+  @Get('records/:id/photo')
+  getPhotoUrl(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.attendanceService.getPhotoUrl(id, user);
   }
 
   @ApiOperation({

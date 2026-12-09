@@ -1,0 +1,361 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AttendanceZoneKind, Prisma, WorkMode } from '@prisma/client';
+import { PrismaService } from 'prisma/prisma/prisma.service';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
+import {
+  assertBranchAccess,
+  userBranchFilter,
+} from 'src/common/utils/branch-access.util';
+import { handleDatabaseErrors } from 'src/common/handle-db-errors';
+import {
+  BulkWorkAssignmentDto,
+  CreateAttendanceZoneDto,
+  FindAttendanceZonesDto,
+  FindWorkAssignmentsDto,
+  UpdateAttendanceZoneDto,
+  UpsertAttendancePolicyDto,
+  WorkAssignmentInputDto,
+} from '../dto/attendance-config.dto';
+import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
+import { toLocalDate } from '../utils/work-sessions.util';
+import {
+  ASSIGNMENT_SELECT,
+  AttendanceContextService,
+} from './attendance-context.service';
+import { AttendanceQueryService } from './attendance-query.service';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const REF = { select: { id: true, name: true } } as const;
+
+export const ZONE_INCLUDE = {
+  branch: REF,
+  user: REF,
+} satisfies Prisma.AttendanceZoneInclude;
+
+type AssignmentRow = Prisma.WorkAssignmentGetPayload<{
+  select: typeof ASSIGNMENT_SELECT;
+}>;
+
+/** Date-only columns go out as `YYYY-MM-DD` (see ../CLAUDE.md, Dates). */
+const toAssignmentResponse = (a: AssignmentRow | null | undefined) =>
+  a
+    ? {
+        id: a.id,
+        workMode: a.workMode,
+        remoteWeekdays: a.remoteWeekdays,
+        effectiveFrom: dateToDateOnly(a.effectiveFrom),
+        effectiveTo: a.effectiveTo ? dateToDateOnly(a.effectiveTo) : null,
+      }
+    : null;
+
+/** Zones, branch policies and work-mode assignments (attendance:configure). */
+@Injectable()
+export class AttendanceConfigService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly context: AttendanceContextService,
+    private readonly query: AttendanceQueryService,
+  ) {}
+
+  // ── Zones ────────────────────────────────────────────────────────────────
+
+  findZones(dto: FindAttendanceZonesDto, actor: RequestUser) {
+    return this.prisma.attendanceZone.findMany({
+      where: {
+        ...userBranchFilter(actor, dto.branchId),
+        ...(dto.kind && { kind: dto.kind }),
+        ...(dto.userId && { userId: dto.userId }),
+      },
+      include: ZONE_INCLUDE,
+      orderBy: [{ kind: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  async createZone(dto: CreateAttendanceZoneDto, actor: RequestUser) {
+    assertBranchAccess(actor, dto.branchId);
+    await this.assertActiveBranch(dto.branchId);
+
+    if (dto.kind === AttendanceZoneKind.REMOTE_BASE) {
+      if (!dto.userId) {
+        throw new BadRequestException(
+          'Indica el colaborador dueño del punto remoto',
+        );
+      }
+      if (dto.userId === actor.id) {
+        throw new ForbiddenException(
+          'No puedes registrar tu propio punto remoto',
+        );
+      }
+      await this.assertUserInBranch(dto.userId, dto.branchId);
+    } else if (dto.userId) {
+      throw new BadRequestException(
+        'Una zona de sucursal no se asigna a un colaborador',
+      );
+    }
+
+    try {
+      return await this.prisma.attendanceZone.create({
+        data: {
+          kind: dto.kind,
+          name: dto.name.trim(),
+          latitude: dto.latitude,
+          longitude: dto.longitude,
+          radiusM: dto.radiusM,
+          branchId: dto.branchId,
+          userId: dto.userId ?? null,
+          createdById: actor.id,
+        },
+        include: ZONE_INCLUDE,
+      });
+    } catch (error) {
+      handleDatabaseErrors(error, 'AttendanceZone');
+    }
+  }
+
+  async updateZone(
+    id: string,
+    dto: UpdateAttendanceZoneDto,
+    actor: RequestUser,
+  ) {
+    const zone = await this.prisma.attendanceZone.findUnique({
+      where: { id },
+      select: { branchId: true, userId: true },
+    });
+    if (!zone) throw new NotFoundException('Zona no encontrada');
+    assertBranchAccess(actor, zone.branchId);
+    if (zone.userId === actor.id) {
+      throw new ForbiddenException('No puedes editar tu propio punto remoto');
+    }
+
+    try {
+      return await this.prisma.attendanceZone.update({
+        where: { id },
+        data: { ...dto, ...(dto.name && { name: dto.name.trim() }) },
+        include: ZONE_INCLUDE,
+      });
+    } catch (error) {
+      handleDatabaseErrors(error, 'AttendanceZone');
+    }
+  }
+
+  // ── Policies ─────────────────────────────────────────────────────────────
+
+  async getPolicy(branchId: string, actor: RequestUser) {
+    assertBranchAccess(actor, branchId);
+    await this.assertActiveBranch(branchId);
+    const stored = await this.prisma.attendancePolicy.findUnique({
+      where: { branchId },
+      select: { id: true },
+    });
+    return {
+      branchId,
+      isDefault: !stored,
+      ...(await this.context.getPolicy(branchId)),
+    };
+  }
+
+  async upsertPolicy(
+    branchId: string,
+    dto: UpsertAttendancePolicyDto,
+    actor: RequestUser,
+  ) {
+    assertBranchAccess(actor, branchId);
+    await this.assertActiveBranch(branchId);
+    const data = { ...dto, updatedById: actor.id };
+    const policy = await this.prisma.attendancePolicy.upsert({
+      where: { branchId },
+      create: { branchId, ...data },
+      update: data,
+      select: {
+        branchId: true,
+        photoMode: true,
+        noteMode: true,
+        remoteRequiresBase: true,
+      },
+    });
+    return { ...policy, isDefault: false };
+  }
+
+  // ── Work-mode assignments ────────────────────────────────────────────────
+
+  /** Users that punch in scope, with their current and next assignment. */
+  async findAssignments(dto: FindWorkAssignmentsDto, actor: RequestUser) {
+    const users = await this.query.listUsers(dto, actor);
+    const today = dateOnlyToDate(toLocalDate(new Date()));
+
+    const rows = await this.prisma.workAssignment.findMany({
+      where: {
+        userId: { in: users.map((u) => u.id) },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: today } }],
+      },
+      select: { ...ASSIGNMENT_SELECT, userId: true },
+      orderBy: { effectiveFrom: 'asc' },
+    });
+
+    return users.map((user) => {
+      const own = rows.filter((r) => r.userId === user.id);
+      return {
+        user,
+        current: toAssignmentResponse(
+          own.find((r) => r.effectiveFrom <= today),
+        ),
+        upcoming: toAssignmentResponse(
+          own.find((r) => r.effectiveFrom > today),
+        ),
+      };
+    });
+  }
+
+  async setAssignment(
+    userId: string,
+    dto: WorkAssignmentInputDto,
+    actor: RequestUser,
+  ) {
+    const input = this.normalizeAssignment(dto);
+    await this.assertCanManageUser(userId, actor);
+
+    const created = await this.prisma.$transaction((tx) =>
+      this.applyAssignment(tx, userId, input, actor.id),
+    );
+    return toAssignmentResponse(created);
+  }
+
+  async setAssignments(dto: BulkWorkAssignmentDto, actor: RequestUser) {
+    const input = this.normalizeAssignment(dto);
+    for (const userId of dto.userIds) {
+      await this.assertCanManageUser(userId, actor);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const userId of dto.userIds) {
+        await this.applyAssignment(tx, userId, input, actor.id);
+      }
+    });
+    return { updated: dto.userIds.length };
+  }
+
+  /**
+   * Opens a new assignment from `effectiveFrom`: drops the ones starting that
+   * day or later (not applied yet) and closes the one in force the day before.
+   */
+  private async applyAssignment(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: NormalizedAssignment,
+    actorId: string,
+  ) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`work-assignment:${userId}`}))`;
+    const from = input.effectiveFrom;
+    const dayBefore = new Date(from.getTime() - DAY_MS);
+
+    await tx.workAssignment.deleteMany({
+      where: { userId, effectiveFrom: { gte: from } },
+    });
+    await tx.workAssignment.updateMany({
+      where: {
+        userId,
+        effectiveFrom: { lt: from },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: from } }],
+      },
+      data: { effectiveTo: dayBefore },
+    });
+    return tx.workAssignment.create({
+      data: {
+        userId,
+        workMode: input.workMode,
+        remoteWeekdays: input.remoteWeekdays,
+        effectiveFrom: from,
+        createdById: actorId,
+      },
+      select: ASSIGNMENT_SELECT,
+    });
+  }
+
+  private normalizeAssignment(dto: WorkAssignmentInputDto) {
+    const today = toLocalDate(new Date());
+    const effectiveFrom = dto.effectiveFrom ?? today;
+    if (effectiveFrom < today) {
+      throw new BadRequestException(
+        'La modalidad no puede aplicarse a días pasados',
+      );
+    }
+
+    const hybrid = dto.workMode === WorkMode.HYBRID;
+    const remoteWeekdays = hybrid
+      ? [...(dto.remoteWeekdays ?? [])].sort((a, b) => a - b)
+      : [];
+    if (
+      hybrid &&
+      (remoteWeekdays.length === 0 || remoteWeekdays.length === 7)
+    ) {
+      throw new BadRequestException(
+        'La modalidad híbrida necesita entre 1 y 6 días remotos',
+      );
+    }
+
+    return {
+      workMode: dto.workMode,
+      remoteWeekdays,
+      effectiveFrom: dateOnlyToDate(effectiveFrom),
+    };
+  }
+
+  /**
+   * The target must be active and share a branch with the actor (a global
+   * actor manages anyone). Nobody sets their own work mode.
+   */
+  private async assertCanManageUser(userId: string, actor: RequestUser) {
+    if (userId === actor.id) {
+      throw new ForbiddenException('No puedes cambiar tu propia modalidad');
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, branches: { select: { id: true } } },
+    });
+    if (!target || !target.isActive) {
+      throw new NotFoundException('Usuario no encontrado o inactivo');
+    }
+    const actorBranches = actor.branches.map((b) => b.id);
+    if (
+      actorBranches.length > 0 &&
+      !target.branches.some((b) => actorBranches.includes(b.id))
+    ) {
+      throw new NotFoundException('Usuario no encontrado o inactivo');
+    }
+  }
+
+  private async assertUserInBranch(userId: string, branchId: string) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, branches: { select: { id: true } } },
+    });
+    if (!target || !target.isActive) {
+      throw new NotFoundException('Usuario no encontrado o inactivo');
+    }
+    if (!target.branches.some((b) => b.id === branchId)) {
+      throw new BadRequestException(
+        'El colaborador no pertenece a esta sucursal',
+      );
+    }
+  }
+
+  private async assertActiveBranch(branchId: string) {
+    const branch = await this.prisma.branch.findUnique({
+      where: { id: branchId },
+      select: { isActive: true },
+    });
+    if (!branch || !branch.isActive) {
+      throw new NotFoundException('Sucursal no encontrada o inactiva');
+    }
+  }
+}
+
+type NormalizedAssignment = ReturnType<
+  AttendanceConfigService['normalizeAssignment']
+>;

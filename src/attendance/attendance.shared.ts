@@ -11,6 +11,7 @@ export const ATTENDANCE_RECORD_INCLUDE = {
   branch: REF,
   createdBy: REF,
   adjustedBy: REF,
+  zone: REF,
 } satisfies Prisma.AttendanceRecordInclude;
 
 export type AttendanceRecordWithRelations = Prisma.AttendanceRecordGetPayload<{

@@ -11611,7 +11611,7 @@
     },
     "/api/attendance/punch": {
       "post": {
-        "description": "Guarda la checada con la hora del servidor y la ubicación del navegador. Nunca se rechaza por ubicación: si está fuera de la geocerca, con baja precisión o con el reloj desfasado queda FLAGGED para revisión.",
+        "description": "Entrada, pausa, regreso o salida con la hora del servidor y la ubicación del navegador. Nunca se rechaza por ubicación: fuera de las zonas autorizadas (presencial), baja precisión, reloj desfasado o sin la evidencia pedida por la política queda FLAGGED. En modalidad remota no se marca fuera de zona (salvo política `remoteRequiresBase`). 400 si la política pide foto/comentario siempre y no vienen.",
         "operationId": "AttendanceController_punch",
         "parameters": [
           {
@@ -11645,7 +11645,7 @@
             }
           },
           "409": {
-            "description": "La checada no corresponde (entrada duplicada o salida sin entrada)."
+            "description": "La checada no corresponde a la secuencia (entrada duplicada, salida sin entrada, pausa sin jornada…)."
           },
           "429": {
             "description": "Demasiadas checadas seguidas."
@@ -11657,6 +11657,75 @@
           }
         ],
         "summary": "Registrar entrada o salida",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/me/photo-signature": {
+      "post": {
+        "description": "Firma de Cloudinary para subir una foto privada (`authenticated`, jpg/png/webp) a `attendance/<userId>/<uuid>`. Se adjunta en `POST /attendance/punch` como `photoPublicId`.",
+        "operationId": "AttendanceController_createPhotoSignature",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedPhotoUploadDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Firma para subir selfie",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/records/{id}/photo": {
+      "get": {
+        "description": "URL temporal (5 min) de la foto. Limitado a las sucursales del usuario.",
+        "operationId": "AttendanceController_getPhotoUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador de la checada.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedUrlDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sin foto o checada inexistente."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ver selfie de una checada",
         "tags": [
           "attendance"
         ]
@@ -12053,6 +12122,358 @@
           }
         ],
         "summary": "Revisar checada",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/zones": {
+      "get": {
+        "description": "Zonas extra de sucursal (BRANCH_SITE) y puntos remotos de colaboradores (REMOTE_BASE), activas e inactivas, de las sucursales del usuario.",
+        "operationId": "AttendanceConfigController_findZones",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AttendanceZoneKind"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AttendanceZoneDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Listar zonas de asistencia",
+        "tags": [
+          "attendance"
+        ]
+      },
+      "post": {
+        "description": "BRANCH_SITE sin colaborador; REMOTE_BASE con un colaborador de la sucursal (no uno mismo).",
+        "operationId": "AttendanceConfigController_createZone",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAttendanceZoneDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceZoneDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Crear zona de asistencia",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/zones/{id}": {
+      "patch": {
+        "description": "Nombre, ubicación, radio o activa. No se borran: las checadas guardan la zona donde se hicieron.",
+        "operationId": "AttendanceConfigController_updateZone",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador de la zona.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAttendanceZoneDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceZoneDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Editar zona de asistencia",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/policies/{branchId}": {
+      "get": {
+        "description": "Evidencia (foto/comentario) y reglas remotas. Sin política guardada devuelve los valores por defecto (`isDefault: true`).",
+        "operationId": "AttendanceConfigController_getPolicy",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "path",
+            "description": "Sucursal.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendancePolicyDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Política de asistencia de una sucursal",
+        "tags": [
+          "attendance"
+        ]
+      },
+      "put": {
+        "operationId": "AttendanceConfigController_upsertPolicy",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "path",
+            "description": "Sucursal.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertAttendancePolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendancePolicyDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Guardar política de asistencia de una sucursal",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/assignments": {
+      "get": {
+        "description": "Colaboradores que checan (sucursal indicada o las del usuario) con su modalidad vigente y la programada.",
+        "operationId": "AttendanceConfigController_findAssignments",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkAssignmentRowDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Modalidades de trabajo",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/assignments/bulk": {
+      "post": {
+        "description": "Máximo 200. Misma regla que la asignación individual.",
+        "operationId": "AttendanceConfigController_setAssignments",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkWorkAssignmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkWorkAssignmentResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Asignar modalidad a varios colaboradores",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/assignments/{userId}": {
+      "put": {
+        "description": "Aplica desde `effectiveFrom` (hoy por defecto, nunca días pasados): cierra la vigente el día anterior y reemplaza las programadas. No se puede cambiar la propia.",
+        "operationId": "AttendanceConfigController_setAssignment",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "description": "Colaborador.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkAssignmentInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkAssignmentDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Asignar modalidad a un colaborador",
         "tags": [
           "attendance"
         ]
@@ -16107,7 +16528,24 @@
         "type": "string",
         "enum": [
           "CHECK_IN",
-          "CHECK_OUT"
+          "CHECK_OUT",
+          "BREAK_START",
+          "BREAK_END"
+        ]
+      },
+      "WorkMode": {
+        "type": "string",
+        "enum": [
+          "ONSITE",
+          "REMOTE",
+          "HYBRID"
+        ]
+      },
+      "DayWorkMode": {
+        "type": "string",
+        "enum": [
+          "ONSITE",
+          "REMOTE"
         ]
       },
       "AttendanceStatus": {
@@ -16130,7 +16568,8 @@
         "enum": [
           "OUTSIDE_GEOFENCE",
           "LOW_ACCURACY",
-          "CLOCK_SKEW"
+          "CLOCK_SKEW",
+          "MISSING_EVIDENCE"
         ]
       },
       "AttendanceRefDto": {
@@ -16178,6 +16617,14 @@
               "$ref": "#/components/schemas/AttendanceFlag"
             }
           },
+          "workMode": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DayWorkMode"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -16208,6 +16655,14 @@
           },
           "withinGeofence": {
             "type": "boolean",
+            "nullable": true
+          },
+          "zoneId": {
+            "type": "string",
+            "nullable": true
+          },
+          "photoPublicId": {
+            "type": "string",
             "nullable": true
           },
           "ipAddress": {
@@ -16281,6 +16736,15 @@
                 "$ref": "#/components/schemas/AttendanceRefDto"
               }
             ]
+          },
+          "zone": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRefDto"
+              }
+            ]
           }
         },
         "required": [
@@ -16288,6 +16752,7 @@
           "status",
           "source",
           "flags",
+          "workMode",
           "id",
           "recordedAt",
           "clientTimestamp",
@@ -16296,6 +16761,8 @@
           "accuracyM",
           "distanceM",
           "withinGeofence",
+          "zoneId",
+          "photoPublicId",
           "ipAddress",
           "userAgent",
           "notes",
@@ -16311,12 +16778,104 @@
           "user",
           "branch",
           "createdBy",
-          "adjustedBy"
+          "adjustedBy",
+          "zone"
         ]
       },
-      "AttendanceBranchGeofenceDto": {
+      "AttendanceZoneKind": {
+        "type": "string",
+        "enum": [
+          "BRANCH_SITE",
+          "REMOTE_BASE"
+        ]
+      },
+      "AttendanceZoneGeoDto": {
         "type": "object",
         "properties": {
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceZoneKind"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "radiusM": {
+            "type": "number"
+          },
+          "branchId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "latitude",
+          "longitude",
+          "radiusM",
+          "branchId"
+        ]
+      },
+      "EvidenceMode": {
+        "type": "string",
+        "enum": [
+          "OFF",
+          "OPTIONAL",
+          "REQUIRED_WHEN_FLAGGED",
+          "ALWAYS"
+        ]
+      },
+      "AttendancePolicyRulesDto": {
+        "type": "object",
+        "properties": {
+          "photoMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMode"
+              }
+            ]
+          },
+          "noteMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMode"
+              }
+            ]
+          },
+          "remoteRequiresBase": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "photoMode",
+          "noteMode",
+          "remoteRequiresBase"
+        ]
+      },
+      "AttendanceStatusBranchDto": {
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceZoneGeoDto"
+            }
+          },
+          "policy": {
+            "$ref": "#/components/schemas/AttendancePolicyRulesDto"
+          },
           "id": {
             "type": "string"
           },
@@ -16336,6 +16895,8 @@
           }
         },
         "required": [
+          "sites",
+          "policy",
           "id",
           "name",
           "latitude",
@@ -16353,6 +16914,35 @@
               }
             ]
           },
+          "allowedTypes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceType"
+            }
+          },
+          "dayState": {
+            "enum": [
+              "OFF",
+              "WORKING",
+              "ON_BREAK",
+              "FINISHED"
+            ],
+            "type": "string"
+          },
+          "workMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkMode"
+              }
+            ]
+          },
+          "todayMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DayWorkMode"
+              }
+            ]
+          },
           "lastRecord": {
             "nullable": true,
             "type": "object",
@@ -16367,18 +16957,61 @@
             "type": "string",
             "nullable": true
           },
+          "remoteWeekdays": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
           "branches": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AttendanceBranchGeofenceDto"
+              "$ref": "#/components/schemas/AttendanceStatusBranchDto"
+            }
+          },
+          "remoteBases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceZoneGeoDto"
             }
           }
         },
         "required": [
           "nextType",
+          "allowedTypes",
+          "dayState",
+          "workMode",
+          "todayMode",
           "lastRecord",
           "openSince",
-          "branches"
+          "remoteWeekdays",
+          "branches",
+          "remoteBases"
+        ]
+      },
+      "WorkBreakDto": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "$ref": "#/components/schemas/AttendanceRecordDto"
+          },
+          "end": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRecordDto"
+              }
+            ]
+          },
+          "minutes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "minutes"
         ]
       },
       "WorkSessionDto": {
@@ -16405,6 +17038,18 @@
               }
             ]
           },
+          "breaks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkBreakDto"
+            }
+          },
+          "grossMinutes": {
+            "type": "number"
+          },
+          "breakMinutes": {
+            "type": "number"
+          },
           "workedMinutes": {
             "type": "number"
           },
@@ -16413,15 +17058,22 @@
           },
           "inProgress": {
             "type": "boolean"
+          },
+          "onBreak": {
+            "type": "boolean"
           }
         },
         "required": [
           "date",
           "checkIn",
           "checkOut",
+          "breaks",
+          "grossMinutes",
+          "breakMinutes",
           "workedMinutes",
           "incomplete",
-          "inProgress"
+          "inProgress",
+          "onBreak"
         ]
       },
       "MyAttendanceDto": {
@@ -16482,6 +17134,10 @@
           "clientTimestamp": {
             "type": "string"
           },
+          "photoPublicId": {
+            "type": "string",
+            "maxLength": 200
+          },
           "notes": {
             "type": "string",
             "maxLength": 500
@@ -16493,6 +17149,67 @@
           "latitude",
           "longitude",
           "accuracyM"
+        ]
+      },
+      "SignedPhotoUploadDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "authenticated"
+            ]
+          },
+          "resourceType": {
+            "type": "string",
+            "enum": [
+              "image"
+            ]
+          },
+          "cloudName": {
+            "type": "string"
+          },
+          "apiKey": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "number"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "publicId": {
+            "type": "string"
+          },
+          "allowedFormats": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "resourceType",
+          "cloudName",
+          "apiKey",
+          "timestamp",
+          "signature",
+          "publicId",
+          "allowedFormats"
+        ]
+      },
+      "SignedUrlDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expiresAt"
         ]
       },
       "PaginatedAttendanceRecordsDto": {
@@ -16550,6 +17267,9 @@
           "workedMinutes": {
             "type": "number"
           },
+          "breakMinutes": {
+            "type": "number"
+          },
           "sessions": {
             "type": "number"
           },
@@ -16570,6 +17290,7 @@
           "firstCheckIn",
           "lastCheckOut",
           "workedMinutes",
+          "breakMinutes",
           "sessions",
           "incomplete",
           "inProgress",
@@ -16704,6 +17425,353 @@
         },
         "required": [
           "reason"
+        ]
+      },
+      "AttendanceZoneDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceZoneKind"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "radiusM": {
+            "type": "number"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "userId": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdById": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "branch": {
+            "$ref": "#/components/schemas/AttendanceRefDto"
+          },
+          "user": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRefDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "latitude",
+          "longitude",
+          "radiusM",
+          "branchId",
+          "isActive",
+          "userId",
+          "createdById",
+          "createdAt",
+          "updatedAt",
+          "branch",
+          "user"
+        ]
+      },
+      "CreateAttendanceZoneDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceZoneKind"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "radiusM": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 5000
+          },
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "latitude",
+          "longitude",
+          "radiusM",
+          "branchId"
+        ]
+      },
+      "UpdateAttendanceZoneDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "radiusM": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 5000
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AttendancePolicyDto": {
+        "type": "object",
+        "properties": {
+          "photoMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMode"
+              }
+            ]
+          },
+          "noteMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMode"
+              }
+            ]
+          },
+          "remoteRequiresBase": {
+            "type": "boolean"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "photoMode",
+          "noteMode",
+          "remoteRequiresBase",
+          "branchId",
+          "isDefault"
+        ]
+      },
+      "UpsertAttendancePolicyDto": {
+        "type": "object",
+        "properties": {
+          "photoMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMode"
+              }
+            ]
+          },
+          "noteMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceMode"
+              }
+            ]
+          },
+          "remoteRequiresBase": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "photoMode",
+          "noteMode",
+          "remoteRequiresBase"
+        ]
+      },
+      "WorkAssignmentDto": {
+        "type": "object",
+        "properties": {
+          "workMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkMode"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "remoteWeekdays": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "effectiveTo": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "workMode",
+          "id",
+          "remoteWeekdays",
+          "effectiveFrom",
+          "effectiveTo"
+        ]
+      },
+      "WorkAssignmentRowDto": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/AttendanceUserOptionDto"
+          },
+          "current": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkAssignmentDto"
+              }
+            ]
+          },
+          "upcoming": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkAssignmentDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "current",
+          "upcoming"
+        ]
+      },
+      "BulkWorkAssignmentDto": {
+        "type": "object",
+        "properties": {
+          "workMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkMode"
+              }
+            ]
+          },
+          "userIds": {
+            "uniqueItems": true,
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "remoteWeekdays": {
+            "uniqueItems": true,
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "number",
+              "maximum": 6,
+              "minimum": 0
+            }
+          },
+          "effectiveFrom": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workMode",
+          "userIds"
+        ]
+      },
+      "BulkWorkAssignmentResultDto": {
+        "type": "object",
+        "properties": {
+          "updated": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "updated"
+        ]
+      },
+      "WorkAssignmentInputDto": {
+        "type": "object",
+        "properties": {
+          "workMode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkMode"
+              }
+            ]
+          },
+          "remoteWeekdays": {
+            "uniqueItems": true,
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "number",
+              "maximum": 6,
+              "minimum": 0
+            }
+          },
+          "effectiveFrom": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workMode"
         ]
       }
     }
