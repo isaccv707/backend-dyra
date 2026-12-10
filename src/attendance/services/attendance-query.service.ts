@@ -34,6 +34,7 @@ export interface AttendanceDayRow {
   firstCheckIn: Date | null;
   lastCheckOut: Date | null;
   workedMinutes: number;
+  breakMinutes: number;
   sessions: number;
   incomplete: boolean;
   inProgress: boolean;
@@ -212,6 +213,7 @@ export class AttendanceQueryService {
         firstCheckIn: null,
         lastCheckOut: null,
         workedMinutes: 0,
+        breakMinutes: 0,
         sessions: 0,
         incomplete: false,
         inProgress: false,
@@ -220,6 +222,7 @@ export class AttendanceQueryService {
 
       row.sessions += 1;
       row.workedMinutes += s.workedMinutes;
+      row.breakMinutes += s.breakMinutes;
       row.incomplete ||= s.incomplete;
       row.inProgress ||= s.inProgress;
       if (
@@ -234,9 +237,11 @@ export class AttendanceQueryService {
       ) {
         row.lastCheckOut = s.checkOut.recordedAt;
       }
-      row.flaggedCount += [s.checkIn, s.checkOut].filter(
-        (r) => r?.status === AttendanceStatus.FLAGGED,
-      ).length;
+      row.flaggedCount += [
+        s.checkIn,
+        s.checkOut,
+        ...s.breaks.flatMap((b) => [b.start, b.end]),
+      ].filter((r) => r?.status === AttendanceStatus.FLAGGED).length;
 
       byDate.set(s.date, row);
     }

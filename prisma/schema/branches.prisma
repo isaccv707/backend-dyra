@@ -51,6 +51,8 @@ model Branch {
   quotations      Quotation[]
 
   attendanceRecords AttendanceRecord[]
+  attendanceZones   AttendanceZone[]
+  attendancePolicy  AttendancePolicy?
 
   locations                   Location[]
   employees                   Employee[]

@@ -12,6 +12,11 @@ export const PERMISSIONS = [
     description: 'Ajustar, aprobar y registrar checadas manuales',
   },
   { action: 'attendance:export', description: 'Exportar asistencia a Excel' },
+  {
+    action: 'attendance:configure',
+    description:
+      'Configurar zonas, políticas de evidencia y modalidades de trabajo',
+  },
 
   { action: 'authors:create', description: 'Crear autores' },
   { action: 'authors:read', description: 'Leer autores' },

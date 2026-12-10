@@ -1,8 +1,20 @@
 import { AttendanceType } from '@prisma/client';
 import { resolveRange } from '../attendance.shared';
 import { distanceInMeters } from './geo.util';
-import { evaluateLocation, nextPunchType } from './punch-rules.util';
-import { buildWorkSessions, toLocalDate } from './work-sessions.util';
+import { resolveDayMode } from './day-mode.util';
+import { checkEvidence } from './evidence.util';
+import {
+  branchCenterZone,
+  evaluateLocation,
+  GeoZone,
+  LocationContext,
+} from './punch-rules.util';
+import { canFollow, punchState } from './punch-sequence.util';
+import {
+  buildWorkSessions,
+  PunchLike,
+  toLocalDate,
+} from './work-sessions.util';
 
 const HOUR = 60 * 60 * 1000;
 // Guadalajara cathedral and Expiatorio temple: ~1.29 km apart.
@@ -23,25 +35,75 @@ describe('distanceInMeters', () => {
 
 describe('evaluateLocation', () => {
   const now = new Date('2026-11-13T15:00:00Z');
-  const branch = { ...CATHEDRAL, geofenceRadiusM: 150 };
+  const center: GeoZone = {
+    id: null,
+    kind: 'BRANCH_CENTER',
+    name: 'Centro',
+    ...CATHEDRAL,
+    radiusM: 150,
+  };
+  const site: GeoZone = {
+    id: 'site-1',
+    kind: 'BRANCH_SITE',
+    name: 'Obra Expiatorio',
+    ...EXPIATORIO,
+    radiusM: 100,
+  };
+  const home: GeoZone = {
+    id: 'home-1',
+    kind: 'REMOTE_BASE',
+    name: 'Casa',
+    latitude: 20.7,
+    longitude: -103.4,
+    radiusM: 100,
+  };
+  const onsite = (
+    overrides: Partial<LocationContext> = {},
+  ): LocationContext => ({
+    mode: 'ONSITE',
+    branchZones: [center],
+    remoteBases: [],
+    remoteRequiresBase: false,
+    ...overrides,
+  });
 
   it('is valid inside the geofence with good accuracy', () => {
     const result = evaluateLocation(
-      branch,
+      onsite(),
       { ...CATHEDRAL, accuracyM: 15, clientTimestamp: now },
       now,
     );
-    expect(result).toEqual({ distanceM: 0, withinGeofence: true, flags: [] });
+    expect(result).toEqual({
+      distanceM: 0,
+      withinGeofence: true,
+      zone: center,
+      flags: [],
+    });
   });
 
   it('flags OUTSIDE_GEOFENCE far from the branch', () => {
     const result = evaluateLocation(
-      branch,
+      onsite(),
       { ...EXPIATORIO, accuracyM: 10 },
       now,
     );
     expect(result.withinGeofence).toBe(false);
+    expect(result.zone).toBeNull();
     expect(result.flags).toEqual(['OUTSIDE_GEOFENCE']);
+  });
+
+  it('accepts any extra branch site and reports it', () => {
+    const result = evaluateLocation(
+      onsite({ branchZones: [center, site] }),
+      { ...EXPIATORIO, accuracyM: 10 },
+      now,
+    );
+    expect(result).toMatchObject({
+      withinGeofence: true,
+      zone: site,
+      distanceM: 0,
+      flags: [],
+    });
   });
 
   it('tolerates the reading accuracy (capped) at the edge', () => {
@@ -51,16 +113,17 @@ describe('evaluateLocation', () => {
       longitude: CATHEDRAL.longitude,
     };
     expect(
-      evaluateLocation(branch, { ...edge, accuracyM: 60 }, now).withinGeofence,
+      evaluateLocation(onsite(), { ...edge, accuracyM: 60 }, now)
+        .withinGeofence,
     ).toBe(true);
     expect(
-      evaluateLocation(branch, { ...edge, accuracyM: 5 }, now).withinGeofence,
+      evaluateLocation(onsite(), { ...edge, accuracyM: 5 }, now).withinGeofence,
     ).toBe(false);
   });
 
   it('flags LOW_ACCURACY and CLOCK_SKEW', () => {
     const result = evaluateLocation(
-      branch,
+      onsite(),
       {
         ...CATHEDRAL,
         accuracyM: 500,
@@ -71,55 +134,184 @@ describe('evaluateLocation', () => {
     expect(result.flags).toEqual(['LOW_ACCURACY', 'CLOCK_SKEW']);
   });
 
-  it('skips the geofence when the branch has no coordinates', () => {
+  it('skips the geofence when there is no zone', () => {
     const result = evaluateLocation(
-      { latitude: null, longitude: null, geofenceRadiusM: 150 },
+      onsite({ branchZones: [] }),
       { ...CATHEDRAL, accuracyM: 10 },
       now,
     );
     expect(result).toEqual({
       distanceM: null,
       withinGeofence: null,
+      zone: null,
       flags: [],
     });
   });
+
+  it('never flags OUTSIDE_GEOFENCE for a remote day by default', () => {
+    const result = evaluateLocation(
+      onsite({ mode: 'REMOTE', remoteBases: [home] }),
+      { ...EXPIATORIO, accuracyM: 10 },
+      now,
+    );
+    expect(result.withinGeofence).toBe(false);
+    expect(result.flags).toEqual([]);
+  });
+
+  it('matches the remote base on a remote day', () => {
+    const result = evaluateLocation(
+      onsite({ mode: 'REMOTE', remoteBases: [home], remoteRequiresBase: true }),
+      { latitude: home.latitude, longitude: home.longitude, accuracyM: 10 },
+      now,
+    );
+    expect(result).toMatchObject({ withinGeofence: true, zone: home });
+    expect(result.flags).toEqual([]);
+  });
+
+  it('flags a remote punch outside every base when the policy requires it', () => {
+    const result = evaluateLocation(
+      onsite({ mode: 'REMOTE', remoteBases: [home], remoteRequiresBase: true }),
+      { ...EXPIATORIO, accuracyM: 10 },
+      now,
+    );
+    expect(result.flags).toEqual(['OUTSIDE_GEOFENCE']);
+  });
+
+  it('does not require a base the remote user does not have', () => {
+    const result = evaluateLocation(
+      onsite({ mode: 'REMOTE', remoteRequiresBase: true }),
+      { ...EXPIATORIO, accuracyM: 10 },
+      now,
+    );
+    expect(result.flags).toEqual([]);
+  });
 });
 
-describe('nextPunchType', () => {
+describe('branchCenterZone', () => {
+  it('is null without coordinates', () => {
+    expect(
+      branchCenterZone({
+        name: 'Sin mapa',
+        latitude: null,
+        longitude: null,
+        geofenceRadiusM: 150,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('punchState', () => {
   const now = new Date('2026-11-13T15:00:00Z');
+  const ago = (hours: number) => new Date(now.getTime() - hours * HOUR);
+  const ref = (type: AttendanceType, hours: number) => ({
+    type,
+    recordedAt: ago(hours),
+  });
 
   it('starts with CHECK_IN', () => {
-    expect(nextPunchType(null, now)).toBe(AttendanceType.CHECK_IN);
+    expect(punchState(null, null, now)).toEqual({
+      allowedTypes: ['CHECK_IN'],
+      openSince: null,
+      onBreak: false,
+    });
   });
 
-  it('expects CHECK_OUT after a recent CHECK_IN', () => {
-    expect(
-      nextPunchType(
-        { type: 'CHECK_IN', recordedAt: new Date(now.getTime() - 8 * HOUR) },
-        now,
-      ),
-    ).toBe(AttendanceType.CHECK_OUT);
+  it('offers a pause or the check-out after a recent CHECK_IN', () => {
+    const checkIn = ref('CHECK_IN', 8);
+    expect(punchState(checkIn, checkIn, now)).toEqual({
+      allowedTypes: ['BREAK_START', 'CHECK_OUT'],
+      openSince: checkIn.recordedAt,
+      onBreak: false,
+    });
   });
 
-  it('treats a check-in older than 16 h as forgotten', () => {
+  it('is on break after BREAK_START', () => {
+    const state = punchState(ref('BREAK_START', 1), ref('CHECK_IN', 4), now);
+    expect(state).toMatchObject({
+      allowedTypes: ['BREAK_END', 'CHECK_OUT'],
+      onBreak: true,
+    });
+  });
+
+  it('allows another pause after BREAK_END', () => {
     expect(
-      nextPunchType(
-        { type: 'CHECK_IN', recordedAt: new Date(now.getTime() - 17 * HOUR) },
-        now,
-      ),
-    ).toBe(AttendanceType.CHECK_IN);
+      punchState(ref('BREAK_END', 1), ref('CHECK_IN', 4), now).allowedTypes,
+    ).toEqual(['BREAK_START', 'CHECK_OUT']);
+  });
+
+  it('treats a session older than 16 h as forgotten, even after pauses', () => {
+    expect(
+      punchState(ref('BREAK_END', 2), ref('CHECK_IN', 17), now).allowedTypes,
+    ).toEqual(['CHECK_IN']);
   });
 
   it('expects CHECK_IN after a CHECK_OUT', () => {
-    expect(nextPunchType({ type: 'CHECK_OUT', recordedAt: now }, now)).toBe(
-      AttendanceType.CHECK_IN,
-    );
+    expect(
+      punchState(ref('CHECK_OUT', 0), ref('CHECK_IN', 8), now).allowedTypes,
+    ).toEqual(['CHECK_IN']);
+  });
+});
+
+describe('canFollow', () => {
+  it('only lets a CHECK_IN start', () => {
+    expect(canFollow(null, 'CHECK_IN')).toBe(true);
+    expect(canFollow(null, 'BREAK_START')).toBe(false);
+    expect(canFollow('CHECK_OUT', 'CHECK_OUT')).toBe(false);
+    expect(canFollow('BREAK_START', 'CHECK_OUT')).toBe(true);
+    expect(canFollow('BREAK_START', 'BREAK_START')).toBe(false);
+  });
+});
+
+describe('resolveDayMode', () => {
+  // 2026-11-13 is a Friday (5), 2026-11-16 a Monday (1).
+  it('defaults to ONSITE without assignment', () => {
+    expect(resolveDayMode(null, '2026-11-13')).toBe('ONSITE');
+  });
+
+  it('is REMOTE every day for REMOTE', () => {
+    expect(
+      resolveDayMode({ workMode: 'REMOTE', remoteWeekdays: [] }, '2026-11-16'),
+    ).toBe('REMOTE');
+  });
+
+  it('is REMOTE only on the remote weekdays for HYBRID', () => {
+    const hybrid = { workMode: 'HYBRID' as const, remoteWeekdays: [5] };
+    expect(resolveDayMode(hybrid, '2026-11-13')).toBe('REMOTE');
+    expect(resolveDayMode(hybrid, '2026-11-16')).toBe('ONSITE');
+  });
+});
+
+describe('checkEvidence', () => {
+  const base = { hasPhoto: false, hasNote: false, needsReview: false };
+
+  it('asks nothing with OFF/OPTIONAL', () => {
+    expect(
+      checkEvidence({ photoMode: 'OFF', noteMode: 'OPTIONAL' }, base),
+    ).toEqual({ rejected: [], missing: [] });
+  });
+
+  it('rejects a missing ALWAYS evidence', () => {
+    expect(
+      checkEvidence({ photoMode: 'ALWAYS', noteMode: 'OFF' }, base).rejected,
+    ).toEqual(['photo']);
+  });
+
+  it('only requires REQUIRED_WHEN_FLAGGED when the punch needs review', () => {
+    const policy = {
+      photoMode: 'REQUIRED_WHEN_FLAGGED',
+      noteMode: 'REQUIRED_WHEN_FLAGGED',
+    } as const;
+    expect(checkEvidence(policy, base).missing).toEqual([]);
+    expect(
+      checkEvidence(policy, { ...base, hasNote: true, needsReview: true })
+        .missing,
+    ).toEqual(['photo']);
   });
 });
 
 describe('buildWorkSessions', () => {
   const at = (iso: string) => new Date(iso);
-  const punch = (id: string, type: 'CHECK_IN' | 'CHECK_OUT', iso: string) => ({
+  const punch = (id: string, type: PunchLike['type'], iso: string) => ({
     id,
     type,
     recordedAt: at(iso),
@@ -188,6 +380,61 @@ describe('buildWorkSessions', () => {
       now,
     );
     expect(session).toMatchObject({ incomplete: false, inProgress: true });
+  });
+
+  it('discounts pauses from worked minutes', () => {
+    const [session] = buildWorkSessions(
+      [
+        punch('1', 'CHECK_IN', '2026-11-13T15:00:00Z'),
+        punch('2', 'BREAK_START', '2026-11-13T19:00:00Z'),
+        punch('3', 'BREAK_END', '2026-11-13T19:45:00Z'),
+        punch('4', 'CHECK_OUT', '2026-11-13T23:00:00Z'),
+      ],
+      now,
+    );
+    expect(session).toMatchObject({
+      grossMinutes: 480,
+      breakMinutes: 45,
+      workedMinutes: 435,
+      incomplete: false,
+    });
+    expect(session.breaks).toHaveLength(1);
+    expect(session.breaks[0].end?.id).toBe('3');
+  });
+
+  it('closes an open pause at the check-out', () => {
+    const [session] = buildWorkSessions(
+      [
+        punch('1', 'CHECK_IN', '2026-11-13T15:00:00Z'),
+        punch('2', 'BREAK_START', '2026-11-13T22:30:00Z'),
+        punch('3', 'CHECK_OUT', '2026-11-13T23:00:00Z'),
+      ],
+      now,
+    );
+    expect(session).toMatchObject({ breakMinutes: 30, workedMinutes: 450 });
+    expect(session.breaks[0].end?.id).toBe('3');
+  });
+
+  it('reports an in-progress session on break', () => {
+    const [session] = buildWorkSessions(
+      [
+        punch('1', 'CHECK_IN', '2026-11-19T18:00:00Z'),
+        punch('2', 'BREAK_START', '2026-11-19T22:00:00Z'),
+      ],
+      now,
+    );
+    expect(session).toMatchObject({ inProgress: true, onBreak: true });
+  });
+
+  it('ignores pause punches outside a session', () => {
+    const sessions = buildWorkSessions(
+      [
+        punch('1', 'BREAK_START', '2026-11-13T15:00:00Z'),
+        punch('2', 'BREAK_END', '2026-11-13T15:30:00Z'),
+      ],
+      now,
+    );
+    expect(sessions).toEqual([]);
   });
 });
 

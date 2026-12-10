@@ -1,6 +1,9 @@
+/// BREAK_START/BREAK_END: pause inside an open work session (meal, rest).
 enum AttendanceType {
   CHECK_IN
   CHECK_OUT
+  BREAK_START
+  BREAK_END
 }
 
 /// VALID: normal or approved by a supervisor. FLAGGED: needs review.
@@ -22,6 +25,38 @@ enum AttendanceFlag {
   OUTSIDE_GEOFENCE
   LOW_ACCURACY
   CLOCK_SKEW
+  /// The branch policy asks for a photo/note that the punch did not carry.
+  MISSING_EVIDENCE
+}
+
+/// Work arrangement assigned to a user. HYBRID = remote on `remoteWeekdays`.
+enum WorkMode {
+  ONSITE
+  REMOTE
+  HYBRID
+}
+
+/// Effective arrangement of one day (HYBRID resolved by weekday).
+enum DayWorkMode {
+  ONSITE
+  REMOTE
+}
+
+/// OFF: not asked. OPTIONAL: offered. REQUIRED_WHEN_FLAGGED: required when the
+/// punch has alerts or is remote (missing → MISSING_EVIDENCE flag). ALWAYS:
+/// required on every device punch (missing → 400).
+enum EvidenceMode {
+  OFF
+  OPTIONAL
+  REQUIRED_WHEN_FLAGGED
+  ALWAYS
+}
+
+/// BRANCH_SITE: extra authorized point of a branch (building B, external site).
+/// REMOTE_BASE: authorized home/base point of one remote user.
+enum AttendanceZoneKind {
+  BRANCH_SITE
+  REMOTE_BASE
 }
 
 /// One punch (check-in or check-out). Work sessions are derived by pairing
@@ -43,6 +78,14 @@ model AttendanceRecord {
   /// null when the branch has no coordinates configured or the punch is manual.
   withinGeofence Boolean?         @map("within_geofence")
   flags          AttendanceFlag[] @default([])
+
+  /// Effective arrangement when punched; null on records older than work modes (= ONSITE).
+  workMode      DayWorkMode?    @map("work_mode")
+  /// Extra zone that matched; null = branch center or no zone.
+  zoneId        String?         @map("zone_id")
+  zone          AttendanceZone? @relation(fields: [zoneId], references: [id])
+  /// Selfie (Cloudinary `authenticated`, prefix `attendance/<userId>/`).
+  photoPublicId String?         @map("photo_public_id")
 
   ipAddress String? @map("ip_address")
   userAgent String? @map("user_agent")
@@ -70,4 +113,80 @@ model AttendanceRecord {
   @@index([branchId, recordedAt])
   @@index([status])
   @@map("attendance_records")
+}
+
+/// Authorized punch zone besides the branch center. Never deleted (records
+/// point to it): deactivate with `isActive`.
+model AttendanceZone {
+  id        String             @id @default(uuid())
+  kind      AttendanceZoneKind
+  name      String
+  latitude  Float
+  longitude Float
+  radiusM   Int                @default(150) @map("radius_m")
+  isActive  Boolean            @default(true) @map("is_active")
+
+  /// Owner branch (permission scope). For REMOTE_BASE, a branch of the user.
+  branchId String @map("branch_id")
+  branch   Branch @relation(fields: [branchId], references: [id])
+
+  /// Only REMOTE_BASE.
+  userId String? @map("user_id")
+  user   User?   @relation("AttendanceZoneUser", fields: [userId], references: [id])
+
+  createdById String @map("created_by_id")
+  createdBy   User   @relation("AttendanceZoneCreatedBy", fields: [createdById], references: [id])
+
+  records AttendanceRecord[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([branchId])
+  @@index([userId])
+  @@map("attendance_zones")
+}
+
+/// Evidence and remote rules of a branch. No row = ATTENDANCE_POLICY_DEFAULTS.
+model AttendancePolicy {
+  id                 String       @id @default(uuid())
+  branchId           String       @unique @map("branch_id")
+  branch             Branch       @relation(fields: [branchId], references: [id])
+  photoMode          EvidenceMode @default(OFF) @map("photo_mode")
+  noteMode           EvidenceMode @default(REQUIRED_WHEN_FLAGGED) @map("note_mode")
+  /// Remote punches must fall inside one of the user's REMOTE_BASE zones
+  /// (only when the user has one); otherwise anywhere is fine.
+  remoteRequiresBase Boolean      @default(false) @map("remote_requires_base")
+
+  updatedById String? @map("updated_by_id")
+  updatedBy   User?   @relation("AttendancePolicyUpdatedBy", fields: [updatedById], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("attendance_policies")
+}
+
+/// Work arrangement of a user with validity (date-only, local days). The open
+/// one has `effectiveTo = null`; a change closes it and opens a new one, so
+/// past days keep the arrangement they had.
+model WorkAssignment {
+  id             String    @id @default(uuid())
+  workMode       WorkMode  @default(ONSITE) @map("work_mode")
+  /// HYBRID only: remote weekdays (0 = Sunday … 6 = Saturday).
+  remoteWeekdays Int[]     @default([]) @map("remote_weekdays")
+  effectiveFrom  DateTime  @map("effective_from") @db.Date
+  effectiveTo    DateTime? @map("effective_to") @db.Date
+
+  userId String @map("user_id")
+  user   User   @relation("WorkAssignmentUser", fields: [userId], references: [id])
+
+  createdById String @map("created_by_id")
+  createdBy   User   @relation("WorkAssignmentCreatedBy", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, effectiveFrom])
+  @@map("work_assignments")
 }

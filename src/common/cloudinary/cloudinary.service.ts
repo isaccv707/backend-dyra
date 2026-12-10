@@ -87,6 +87,49 @@ export class CloudinaryService {
   }
 
   /**
+   * Signs a private image upload (type `authenticated`, resource `image`) with
+   * the given public_id, restricted to PUBLIC_IMAGE_FORMATS. Read it back only
+   * through getSignedImageUrl. The frontend must send `type` and
+   * `allowed_formats` exactly as returned.
+   */
+  generateSignedPrivateImageUploadParams(
+    publicId: string,
+  ): SignedImageUploadParams {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = cloudinary.utils.api_sign_request(
+      {
+        timestamp,
+        public_id: publicId,
+        type: 'authenticated',
+        allowed_formats: PUBLIC_IMAGE_FORMATS,
+      },
+      process.env.CLOUDINARY_API_SECRET as string,
+    );
+
+    return {
+      cloudName: process.env.CLOUDINARY_CLOUD_NAME as string,
+      apiKey: process.env.CLOUDINARY_API_KEY as string,
+      timestamp,
+      signature,
+      publicId,
+      type: 'authenticated',
+      resourceType: 'image',
+      allowedFormats: PUBLIC_IMAGE_FORMATS,
+    };
+  }
+
+  /** Short-lived URL of a private (`authenticated`) image, served as jpg. */
+  getSignedImageUrl(publicId: string): SignedDownloadUrl {
+    const expiresAt = new Date(Date.now() + this.ttlMs);
+    const url = cloudinary.utils.private_download_url(publicId, 'jpg', {
+      resource_type: 'image',
+      type: 'authenticated',
+      expires_at: Math.floor(expiresAt.getTime() / 1000),
+    });
+    return { url, expiresAt };
+  }
+
+  /**
    * Signs a public image upload (type `upload`, resource `image`) under `folder`
    * with a random public_id, restricted to PUBLIC_IMAGE_FORMATS. The frontend
    * must send `allowed_formats` exactly as returned or Cloudinary rejects the

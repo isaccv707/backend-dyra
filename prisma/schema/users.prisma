@@ -1,17 +1,17 @@
 model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  password  String
-  name      String
-  isActive  Boolean  @default(true)
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  password            String
+  name                String
+  isActive            Boolean   @default(true)
   /// Bumped on password change/reset or deactivation: JWTs carry it (`tv`)
   /// and stop working once it changes (session revocation).
   tokenVersion        Int       @default(0) @map("token_version")
   /// Consecutive failed logins; reset on success. Reaching the limit sets lockedUntil.
   failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
   lockedUntil         DateTime? @map("locked_until")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   roleId String
   role   Role   @relation(fields: [roleId], references: [id])
@@ -39,6 +39,11 @@ model User {
   attendanceRecords         AttendanceRecord[] @relation("AttendanceUser")
   attendanceRecordsCreated  AttendanceRecord[] @relation("AttendanceCreatedBy")
   attendanceRecordsAdjusted AttendanceRecord[] @relation("AttendanceAdjustedBy")
+  attendanceZones           AttendanceZone[]   @relation("AttendanceZoneUser")
+  attendanceZonesCreated    AttendanceZone[]   @relation("AttendanceZoneCreatedBy")
+  attendancePoliciesUpdated AttendancePolicy[] @relation("AttendancePolicyUpdatedBy")
+  workAssignments           WorkAssignment[]   @relation("WorkAssignmentUser")
+  workAssignmentsCreated    WorkAssignment[]   @relation("WorkAssignmentCreatedBy")
 }
 
 model PasswordResetToken {

@@ -8,7 +8,13 @@ import { resolveRange } from '../attendance.shared';
 import { AttendanceSummaryQueryDto } from '../dto/find-attendance.dto';
 import { AttendanceQueryService } from './attendance-query.service';
 
-const TYPE_LABEL = { CHECK_IN: 'Entrada', CHECK_OUT: 'Salida' } as const;
+const TYPE_LABEL = {
+  CHECK_IN: 'Entrada',
+  CHECK_OUT: 'Salida',
+  BREAK_START: 'Inicio de pausa',
+  BREAK_END: 'Fin de pausa',
+} as const;
+const MODE_LABEL = { ONSITE: 'Presencial', REMOTE: 'Remoto' } as const;
 const STATUS_LABEL = {
   VALID: 'Válida',
   FLAGGED: 'Por revisar',
@@ -19,6 +25,7 @@ const FLAG_LABEL = {
   OUTSIDE_GEOFENCE: 'Fuera de la sucursal',
   LOW_ACCURACY: 'Baja precisión',
   CLOCK_SKEW: 'Reloj desfasado',
+  MISSING_EVIDENCE: 'Sin evidencia',
 } as const;
 
 const dateTimeFormatter = new Intl.DateTimeFormat('es-MX', {
@@ -58,6 +65,7 @@ export class AttendanceExportService {
           branch: { select: { name: true } },
           adjustedBy: { select: { name: true } },
           createdBy: { select: { name: true } },
+          zone: { select: { name: true } },
         },
       }),
     ]);
@@ -72,6 +80,7 @@ export class AttendanceExportService {
         ? timeFormatter.format(d.lastCheckOut)
         : '',
       'Horas trabajadas': formatHours(d.workedMinutes),
+      Pausas: formatHours(d.breakMinutes),
       Sesiones: d.sessions,
       Incompleta: d.incomplete ? 'Sí' : 'No',
       'Por revisar': d.flaggedCount,
@@ -92,6 +101,9 @@ export class AttendanceExportService {
       'Fecha y hora': dateTimeFormatter.format(r.recordedAt),
       Estatus: STATUS_LABEL[r.status],
       Origen: SOURCE_LABEL[r.source],
+      Modalidad: MODE_LABEL[r.workMode ?? 'ONSITE'],
+      Zona: r.zone?.name ?? '',
+      Foto: r.photoPublicId ? 'Sí' : 'No',
       Latitud: r.latitude ?? '',
       Longitud: r.longitude ?? '',
       'Precisión (m)': r.accuracyM ?? '',
