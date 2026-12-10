@@ -141,6 +141,11 @@ export class WorkAssignmentInputDto {
   @Max(6, { each: true })
   remoteWeekdays?: number[];
 
+  /** Turno (activo, de una sucursal del colaborador); null/omitido = sin turno. */
+  @IsOptional()
+  @IsUUID()
+  scheduleId?: string | null;
+
   /** Día local desde el que aplica (YYYY-MM-DD). Por defecto hoy; no puede ser pasado. */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })

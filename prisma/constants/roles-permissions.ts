@@ -15,7 +15,7 @@ export const PERMISSIONS = [
   {
     action: 'attendance:configure',
     description:
-      'Configurar zonas, políticas de evidencia y modalidades de trabajo',
+      'Configurar zonas, políticas de evidencia, modalidades, turnos y feriados',
   },
 
   { action: 'authors:create', description: 'Crear autores' },

@@ -3,6 +3,8 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { CloudinaryModule } from 'src/common/cloudinary/cloudinary.module';
 import { AttendanceController } from './attendance.controller';
 import { AttendanceConfigController } from './attendance-config.controller';
+import { AttendanceSchedulesController } from './attendance-schedules.controller';
+import { AttendanceSchedulesService } from './services/attendance-schedules.service';
 import { AttendanceConfigService } from './services/attendance-config.service';
 import { AttendanceContextService } from './services/attendance-context.service';
 import { AttendanceEvidenceService } from './services/attendance-evidence.service';
@@ -20,7 +22,11 @@ import { UserThrottlerGuard } from './guards/user-throttler.guard';
       throttlers: [{ name: 'default', ttl: 60_000, limit: 6 }],
     }),
   ],
-  controllers: [AttendanceController, AttendanceConfigController],
+  controllers: [
+    AttendanceController,
+    AttendanceConfigController,
+    AttendanceSchedulesController,
+  ],
   providers: [
     AttendanceService,
     AttendancePunchService,
@@ -29,6 +35,7 @@ import { UserThrottlerGuard } from './guards/user-throttler.guard';
     AttendanceContextService,
     AttendanceConfigService,
     AttendanceEvidenceService,
+    AttendanceSchedulesService,
     UserThrottlerGuard,
   ],
 })

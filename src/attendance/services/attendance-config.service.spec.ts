@@ -46,6 +46,7 @@ describe('AttendanceConfigService', () => {
     $executeRaw: jest.Mock;
     branch: { findUnique: jest.Mock };
     user: { findUnique: jest.Mock };
+    workSchedule: { findUnique: jest.Mock };
     attendanceZone: {
       findMany: jest.Mock;
       findUnique: jest.Mock;
@@ -69,6 +70,11 @@ describe('AttendanceConfigService', () => {
           isActive: true,
           branches: [{ id: BRANCH_ID }],
         }),
+      },
+      workSchedule: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ branchId: BRANCH_ID, isActive: true }),
       },
       attendanceZone: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -218,6 +224,67 @@ describe('AttendanceConfigService', () => {
         service.setAssignment(TARGET_ID, { workMode: 'REMOTE' }, actor),
       ).rejects.toThrow(NotFoundException);
       expect(prisma.workAssignment.create).not.toHaveBeenCalled();
+    });
+
+    it('stores the schedule of the assignment', async () => {
+      const result = await service.setAssignment(
+        TARGET_ID,
+        { workMode: 'ONSITE', scheduleId: ZONE_ID },
+        actor,
+      );
+      expect(prisma.workAssignment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ scheduleId: ZONE_ID }),
+        }),
+      );
+      expect(result).toMatchObject({ scheduleId: ZONE_ID });
+    });
+
+    it('rejects an inactive schedule (404)', async () => {
+      prisma.workSchedule.findUnique.mockResolvedValue({
+        branchId: BRANCH_ID,
+        isActive: false,
+      });
+      await expect(
+        service.setAssignment(
+          TARGET_ID,
+          { workMode: 'ONSITE', scheduleId: ZONE_ID },
+          actor,
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('rejects a schedule of a foreign branch (403)', async () => {
+      prisma.workSchedule.findUnique.mockResolvedValue({
+        branchId: OTHER_BRANCH_ID,
+        isActive: true,
+      });
+      await expect(
+        service.setAssignment(
+          TARGET_ID,
+          { workMode: 'ONSITE', scheduleId: ZONE_ID },
+          actor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.workAssignment.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a schedule of a branch the user is not in (400)', async () => {
+      const actorTwoBranches = {
+        ...actor,
+        branches: [...actor.branches, { id: OTHER_BRANCH_ID, name: 'Norte' }],
+      } as RequestUser;
+      prisma.workSchedule.findUnique.mockResolvedValue({
+        branchId: OTHER_BRANCH_ID,
+        isActive: true,
+      });
+      await expect(
+        service.setAssignment(
+          TARGET_ID,
+          { workMode: 'ONSITE', scheduleId: ZONE_ID },
+          actorTwoBranches,
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('validates every user of a bulk assignment before writing', async () => {

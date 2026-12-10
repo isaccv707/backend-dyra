@@ -171,12 +171,15 @@ model AttendancePolicy {
 /// one has `effectiveTo = null`; a change closes it and opens a new one, so
 /// past days keep the arrangement they had.
 model WorkAssignment {
-  id             String    @id @default(uuid())
-  workMode       WorkMode  @default(ONSITE) @map("work_mode")
+  id             String        @id @default(uuid())
+  workMode       WorkMode      @default(ONSITE) @map("work_mode")
   /// HYBRID only: remote weekdays (0 = Sunday … 6 = Saturday).
-  remoteWeekdays Int[]     @default([]) @map("remote_weekdays")
-  effectiveFrom  DateTime  @map("effective_from") @db.Date
-  effectiveTo    DateTime? @map("effective_to") @db.Date
+  remoteWeekdays Int[]         @default([]) @map("remote_weekdays")
+  /// Expected hours; null = no schedule (worked time is reported, no punctuality).
+  scheduleId     String?       @map("schedule_id")
+  schedule       WorkSchedule? @relation(fields: [scheduleId], references: [id])
+  effectiveFrom  DateTime      @map("effective_from") @db.Date
+  effectiveTo    DateTime?     @map("effective_to") @db.Date
 
   userId String @map("user_id")
   user   User   @relation("WorkAssignmentUser", fields: [userId], references: [id])
@@ -189,4 +192,63 @@ model WorkAssignment {
 
   @@index([userId, effectiveFrom])
   @@map("work_assignments")
+}
+
+/// Weekly shift template of a branch, assigned through WorkAssignment. Never
+/// deleted (past days refer to it): deactivate with `isActive`.
+model WorkSchedule {
+  id       String  @id @default(uuid())
+  name     String
+  isActive Boolean @default(true) @map("is_active")
+
+  branchId String @map("branch_id")
+  branch   Branch @relation(fields: [branchId], references: [id])
+
+  days        WorkScheduleDay[]
+  assignments WorkAssignment[]
+
+  createdById String @map("created_by_id")
+  createdBy   User   @relation("WorkScheduleCreatedBy", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([branchId, name])
+  @@map("work_schedules")
+}
+
+/// Expected hours of one weekday (0 = Sunday … 6). A missing weekday is a rest
+/// day. Minutes from local midnight; `endMinute <= startMinute` crosses midnight.
+model WorkScheduleDay {
+  scheduleId String       @map("schedule_id")
+  schedule   WorkSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  weekday          Int
+  startMinute      Int @map("start_minute")
+  endMinute        Int @map("end_minute")
+  /// Minutes after `startMinute` before a check-in counts as late.
+  lateToleranceMin Int @default(10) @map("late_tolerance_min")
+  /// Expected unpaid pause (meal); subtracted from the expected minutes.
+  breakMinutes     Int @default(0) @map("break_minutes")
+
+  @@id([scheduleId, weekday])
+  @@map("work_schedule_days")
+}
+
+/// Non-working day of a branch (date-only, local).
+model Holiday {
+  id   String   @id @default(uuid())
+  date DateTime @db.Date
+  name String
+
+  branchId String @map("branch_id")
+  branch   Branch @relation(fields: [branchId], references: [id])
+
+  createdById String @map("created_by_id")
+  createdBy   User   @relation("HolidayCreatedBy", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([branchId, date])
+  @@map("holidays")
 }

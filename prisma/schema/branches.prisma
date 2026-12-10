@@ -78,8 +78,10 @@ model Branch {
 
   internetProvider BranchInternetProvider?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  workSchedules WorkSchedule[]
+  holidays      Holiday[]
 
   @@map("branches")
 }

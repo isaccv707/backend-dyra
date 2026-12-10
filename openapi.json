@@ -12478,6 +12478,252 @@
           "attendance"
         ]
       }
+    },
+    "/api/attendance/schedules": {
+      "get": {
+        "description": "Turnos (activos e inactivos) de las sucursales del usuario.",
+        "operationId": "AttendanceSchedulesController_findSchedules",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkScheduleResponseDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Listar turnos",
+        "tags": [
+          "attendance"
+        ]
+      },
+      "post": {
+        "description": "Horario por día de la semana (minutos desde 00:00, salida ≤ entrada = cruza medianoche), tolerancia de retardo y descanso. Un día sin horario es de descanso.",
+        "operationId": "AttendanceSchedulesController_createSchedule",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkScheduleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkScheduleResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Crear turno",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/schedules/{id}": {
+      "patch": {
+        "description": "Nombre, activo o días (reemplaza todos). No se borran; los cambios de horario afectan también los días ya calculados del turno.",
+        "operationId": "AttendanceSchedulesController_updateSchedule",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkScheduleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkScheduleResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Editar turno",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/holidays": {
+      "get": {
+        "operationId": "AttendanceSchedulesController_findHolidays",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "year",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 2000,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HolidayResponseDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Listar días feriados de un año",
+        "tags": [
+          "attendance"
+        ]
+      },
+      "post": {
+        "description": "Día no laborable de la sucursal: no cuenta como falta.",
+        "operationId": "AttendanceSchedulesController_createHoliday",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHolidayDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Registrar día feriado",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/holidays/{id}": {
+      "delete": {
+        "operationId": "AttendanceSchedulesController_deleteHoliday",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedIdDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Eliminar día feriado",
+        "tags": [
+          "attendance"
+        ]
+      }
     }
   },
   "info": {
@@ -17242,9 +17488,36 @@
           "totalPages"
         ]
       },
+      "AttendanceDayStatus": {
+        "type": "string",
+        "enum": [
+          "NO_SCHEDULE",
+          "REST",
+          "HOLIDAY",
+          "PENDING",
+          "ABSENT",
+          "MISSING_CHECK_IN",
+          "LATE",
+          "ON_TIME"
+        ]
+      },
       "AttendanceDayRowDto": {
         "type": "object",
         "properties": {
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceDayStatus"
+              }
+            ]
+          },
+          "mode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DayWorkMode"
+              }
+            ]
+          },
           "userId": {
             "type": "string"
           },
@@ -17253,6 +17526,20 @@
           },
           "date": {
             "type": "string"
+          },
+          "scheduleName": {
+            "type": "string",
+            "nullable": true
+          },
+          "scheduledStart": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "scheduledEnd": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
           },
           "firstCheckIn": {
             "format": "date-time",
@@ -17264,10 +17551,22 @@
             "type": "string",
             "nullable": true
           },
+          "expectedMinutes": {
+            "type": "number"
+          },
           "workedMinutes": {
             "type": "number"
           },
           "breakMinutes": {
+            "type": "number"
+          },
+          "lateMinutes": {
+            "type": "number"
+          },
+          "earlyLeaveMinutes": {
+            "type": "number"
+          },
+          "overtimeMinutes": {
             "type": "number"
           },
           "sessions": {
@@ -17284,13 +17583,22 @@
           }
         },
         "required": [
+          "status",
+          "mode",
           "userId",
           "userName",
           "date",
+          "scheduleName",
+          "scheduledStart",
+          "scheduledEnd",
           "firstCheckIn",
           "lastCheckOut",
+          "expectedMinutes",
           "workedMinutes",
           "breakMinutes",
+          "lateMinutes",
+          "earlyLeaveMinutes",
+          "overtimeMinutes",
           "sessions",
           "incomplete",
           "inProgress",
@@ -17306,10 +17614,31 @@
           "userName": {
             "type": "string"
           },
+          "expectedMinutes": {
+            "type": "number"
+          },
           "workedMinutes": {
             "type": "number"
           },
+          "overtimeMinutes": {
+            "type": "number"
+          },
           "daysWorked": {
+            "type": "number"
+          },
+          "lateCount": {
+            "type": "number"
+          },
+          "lateMinutes": {
+            "type": "number"
+          },
+          "earlyLeaveCount": {
+            "type": "number"
+          },
+          "earlyLeaveMinutes": {
+            "type": "number"
+          },
+          "absences": {
             "type": "number"
           },
           "incompleteSessions": {
@@ -17322,8 +17651,15 @@
         "required": [
           "userId",
           "userName",
+          "expectedMinutes",
           "workedMinutes",
+          "overtimeMinutes",
           "daysWorked",
+          "lateCount",
+          "lateMinutes",
+          "earlyLeaveCount",
+          "earlyLeaveMinutes",
+          "absences",
           "incompleteSessions",
           "flaggedCount"
         ]
@@ -17656,6 +17992,19 @@
           "effectiveTo": {
             "type": "string",
             "nullable": true
+          },
+          "scheduleId": {
+            "type": "string",
+            "nullable": true
+          },
+          "schedule": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRefDto"
+              }
+            ]
           }
         },
         "required": [
@@ -17663,7 +18012,9 @@
           "id",
           "remoteWeekdays",
           "effectiveFrom",
-          "effectiveTo"
+          "effectiveTo",
+          "scheduleId",
+          "schedule"
         ]
       },
       "WorkAssignmentRowDto": {
@@ -17726,6 +18077,11 @@
               "minimum": 0
             }
           },
+          "scheduleId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
           "effectiveFrom": {
             "type": "string"
           }
@@ -17766,12 +18122,245 @@
               "minimum": 0
             }
           },
+          "scheduleId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
           "effectiveFrom": {
             "type": "string"
           }
         },
         "required": [
           "workMode"
+        ]
+      },
+      "WorkScheduleDayResponseDto": {
+        "type": "object",
+        "properties": {
+          "weekday": {
+            "type": "number"
+          },
+          "startMinute": {
+            "type": "number"
+          },
+          "endMinute": {
+            "type": "number"
+          },
+          "lateToleranceMin": {
+            "type": "number"
+          },
+          "breakMinutes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "weekday",
+          "startMinute",
+          "endMinute",
+          "lateToleranceMin",
+          "breakMinutes"
+        ]
+      },
+      "WorkScheduleResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "createdById": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "branch": {
+            "$ref": "#/components/schemas/AttendanceRefDto"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkScheduleDayResponseDto"
+            }
+          },
+          "assignedUsers": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "isActive",
+          "branchId",
+          "createdById",
+          "createdAt",
+          "updatedAt",
+          "branch",
+          "days",
+          "assignedUsers"
+        ]
+      },
+      "WorkScheduleDayDto": {
+        "type": "object",
+        "properties": {
+          "weekday": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "startMinute": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "endMinute": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "lateToleranceMin": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 120
+          },
+          "breakMinutes": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 240
+          }
+        },
+        "required": [
+          "weekday",
+          "startMinute",
+          "endMinute",
+          "lateToleranceMin",
+          "breakMinutes"
+        ]
+      },
+      "CreateWorkScheduleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "days": {
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkScheduleDayDto"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "branchId",
+          "days"
+        ]
+      },
+      "UpdateWorkScheduleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "days": {
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkScheduleDayDto"
+            }
+          }
+        }
+      },
+      "HolidayResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "createdById": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "branch": {
+            "$ref": "#/components/schemas/AttendanceRefDto"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "name",
+          "branchId",
+          "createdById",
+          "createdAt",
+          "branch"
+        ]
+      },
+      "CreateHolidayDto": {
+        "type": "object",
+        "properties": {
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "date": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "branchId",
+          "date",
+          "name"
+        ]
+      },
+      "DeletedIdDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ]
       }
     }

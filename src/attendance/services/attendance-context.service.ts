@@ -37,7 +37,29 @@ export const ASSIGNMENT_SELECT = {
   remoteWeekdays: true,
   effectiveFrom: true,
   effectiveTo: true,
+  scheduleId: true,
+  schedule: {
+    select: {
+      id: true,
+      name: true,
+      branchId: true,
+      days: {
+        select: {
+          weekday: true,
+          startMinute: true,
+          endMinute: true,
+          lateToleranceMin: true,
+          breakMinutes: true,
+        },
+        orderBy: { weekday: 'asc' },
+      },
+    },
+  },
 } satisfies Prisma.WorkAssignmentSelect;
+
+export type AssignmentWithSchedule = Prisma.WorkAssignmentGetPayload<{
+  select: typeof ASSIGNMENT_SELECT;
+}>;
 
 export const toGeoZone = (zone: ZoneRow): GeoZone => ({
   id: zone.id,
@@ -100,6 +122,22 @@ export class AttendanceContextService {
       },
       select: ZONE_SELECT,
       orderBy: { name: 'asc' },
+    });
+  }
+
+  /** Assignments of several users overlapping [from, to] (date-only). */
+  findAssignmentsInRange(userIds: string[], from: string, to: string) {
+    return this.prisma.workAssignment.findMany({
+      where: {
+        userId: { in: userIds },
+        effectiveFrom: { lte: dateOnlyToDate(to) },
+        OR: [
+          { effectiveTo: null },
+          { effectiveTo: { gte: dateOnlyToDate(from) } },
+        ],
+      },
+      select: { ...ASSIGNMENT_SELECT, userId: true },
+      orderBy: { effectiveFrom: 'asc' },
     });
   }
 
