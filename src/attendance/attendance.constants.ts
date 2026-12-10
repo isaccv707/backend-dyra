@@ -38,3 +38,7 @@ export const ATTENDANCE_PHOTO_FOLDER = 'attendance';
 
 /** Max users per bulk work-mode assignment. */
 export const MAX_BULK_ASSIGNMENT_USERS = 200;
+
+/** Schedule bounds. */
+export const MAX_SCHEDULE_TOLERANCE_MIN = 120;
+export const MAX_SCHEDULE_BREAK_MIN = 240;

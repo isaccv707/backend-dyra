@@ -177,14 +177,42 @@ export class MyAttendanceDto {
   sessions!: WorkSessionDto[];
 }
 
+const DAY_STATUSES = [
+  'NO_SCHEDULE',
+  'REST',
+  'HOLIDAY',
+  'PENDING',
+  'ABSENT',
+  'MISSING_CHECK_IN',
+  'LATE',
+  'ON_TIME',
+] as const;
+
 export class AttendanceDayRowDto {
   userId!: string;
   userName!: string;
+  /** YYYY-MM-DD (día local). */
   date!: string;
+  /**
+   * NO_SCHEDULE sin turno · REST descanso · HOLIDAY feriado · PENDING aún no
+   * termina el turno · ABSENT falta · MISSING_CHECK_IN sin entrada · LATE
+   * retardo · ON_TIME a tiempo.
+   */
+  @ApiProperty({ enum: DAY_STATUSES, enumName: 'AttendanceDayStatus' })
+  status!: (typeof DAY_STATUSES)[number];
+  @ApiProperty({ enum: DayWorkMode, enumName: 'DayWorkMode' })
+  mode!: DayWorkMode;
+  scheduleName!: string | null;
+  scheduledStart!: Date | null;
+  scheduledEnd!: Date | null;
   firstCheckIn!: Date | null;
   lastCheckOut!: Date | null;
+  expectedMinutes!: number;
   workedMinutes!: number;
   breakMinutes!: number;
+  lateMinutes!: number;
+  earlyLeaveMinutes!: number;
+  overtimeMinutes!: number;
   sessions!: number;
   incomplete!: boolean;
   inProgress!: boolean;
@@ -194,8 +222,15 @@ export class AttendanceDayRowDto {
 export class AttendanceUserTotalDto {
   userId!: string;
   userName!: string;
+  expectedMinutes!: number;
   workedMinutes!: number;
+  overtimeMinutes!: number;
   daysWorked!: number;
+  lateCount!: number;
+  lateMinutes!: number;
+  earlyLeaveCount!: number;
+  earlyLeaveMinutes!: number;
+  absences!: number;
   incompleteSessions!: number;
   flaggedCount!: number;
 }
@@ -238,6 +273,8 @@ export class WorkAssignmentDto {
   effectiveFrom!: string;
   /** YYYY-MM-DD; null = vigente sin fin. */
   effectiveTo!: string | null;
+  scheduleId!: string | null;
+  schedule!: AttendanceRefDto | null;
 }
 
 export class WorkAssignmentRowDto {
@@ -269,4 +306,41 @@ export class SignedPhotoUploadDto {
 export class SignedUrlDto {
   url!: string;
   expiresAt!: Date;
+}
+
+export class WorkScheduleDayResponseDto {
+  weekday!: number;
+  startMinute!: number;
+  endMinute!: number;
+  lateToleranceMin!: number;
+  breakMinutes!: number;
+}
+
+export class WorkScheduleResponseDto {
+  id!: string;
+  name!: string;
+  isActive!: boolean;
+  branchId!: string;
+  createdById!: string;
+  createdAt!: Date;
+  updatedAt!: Date;
+  branch!: AttendanceRefDto;
+  days!: WorkScheduleDayResponseDto[];
+  /** Asignaciones vigentes o programadas que usan el turno. */
+  assignedUsers!: number;
+}
+
+export class HolidayResponseDto {
+  id!: string;
+  /** YYYY-MM-DD */
+  date!: string;
+  name!: string;
+  branchId!: string;
+  createdById!: string;
+  createdAt!: Date;
+  branch!: AttendanceRefDto;
+}
+
+export class DeletedIdDto {
+  id!: string;
 }

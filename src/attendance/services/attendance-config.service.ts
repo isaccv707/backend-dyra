@@ -51,6 +51,10 @@ const toAssignmentResponse = (a: AssignmentRow | null | undefined) =>
         remoteWeekdays: a.remoteWeekdays,
         effectiveFrom: dateToDateOnly(a.effectiveFrom),
         effectiveTo: a.effectiveTo ? dateToDateOnly(a.effectiveTo) : null,
+        scheduleId: a.scheduleId,
+        schedule: a.schedule
+          ? { id: a.schedule.id, name: a.schedule.name }
+          : null,
       }
     : null;
 
@@ -114,7 +118,9 @@ export class AttendanceConfigService {
         include: ZONE_INCLUDE,
       });
     } catch (error) {
-      handleDatabaseErrors(error, 'AttendanceZone');
+      handleDatabaseErrors(error, 'AttendanceZone', {
+        notFound: 'Zona no encontrada',
+      });
     }
   }
 
@@ -140,7 +146,9 @@ export class AttendanceConfigService {
         include: ZONE_INCLUDE,
       });
     } catch (error) {
-      handleDatabaseErrors(error, 'AttendanceZone');
+      handleDatabaseErrors(error, 'AttendanceZone', {
+        notFound: 'Zona no encontrada',
+      });
     }
   }
 
@@ -218,7 +226,11 @@ export class AttendanceConfigService {
     actor: RequestUser,
   ) {
     const input = this.normalizeAssignment(dto);
-    await this.assertCanManageUser(userId, actor);
+    const scheduleBranchId = await this.assertUsableSchedule(
+      input.scheduleId,
+      actor,
+    );
+    await this.assertCanManageUser(userId, actor, scheduleBranchId);
 
     const created = await this.prisma.$transaction((tx) =>
       this.applyAssignment(tx, userId, input, actor.id),
@@ -228,8 +240,12 @@ export class AttendanceConfigService {
 
   async setAssignments(dto: BulkWorkAssignmentDto, actor: RequestUser) {
     const input = this.normalizeAssignment(dto);
+    const scheduleBranchId = await this.assertUsableSchedule(
+      input.scheduleId,
+      actor,
+    );
     for (const userId of dto.userIds) {
-      await this.assertCanManageUser(userId, actor);
+      await this.assertCanManageUser(userId, actor, scheduleBranchId);
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -270,6 +286,7 @@ export class AttendanceConfigService {
         userId,
         workMode: input.workMode,
         remoteWeekdays: input.remoteWeekdays,
+        scheduleId: input.scheduleId,
         effectiveFrom: from,
         createdById: actorId,
       },
@@ -302,6 +319,7 @@ export class AttendanceConfigService {
     return {
       workMode: dto.workMode,
       remoteWeekdays,
+      scheduleId: dto.scheduleId ?? null,
       effectiveFrom: dateOnlyToDate(effectiveFrom),
     };
   }
@@ -310,7 +328,28 @@ export class AttendanceConfigService {
    * The target must be active and share a branch with the actor (a global
    * actor manages anyone). Nobody sets their own work mode.
    */
-  private async assertCanManageUser(userId: string, actor: RequestUser) {
+  /** Active schedule of a branch of the actor; returns its branch. */
+  private async assertUsableSchedule(
+    scheduleId: string | null,
+    actor: RequestUser,
+  ) {
+    if (!scheduleId) return null;
+    const schedule = await this.prisma.workSchedule.findUnique({
+      where: { id: scheduleId },
+      select: { branchId: true, isActive: true },
+    });
+    if (!schedule || !schedule.isActive) {
+      throw new NotFoundException('Turno no encontrado o inactivo');
+    }
+    assertBranchAccess(actor, schedule.branchId);
+    return schedule.branchId;
+  }
+
+  private async assertCanManageUser(
+    userId: string,
+    actor: RequestUser,
+    scheduleBranchId: string | null = null,
+  ) {
     if (userId === actor.id) {
       throw new ForbiddenException('No puedes cambiar tu propia modalidad');
     }
@@ -327,6 +366,14 @@ export class AttendanceConfigService {
       !target.branches.some((b) => actorBranches.includes(b.id))
     ) {
       throw new NotFoundException('Usuario no encontrado o inactivo');
+    }
+    if (
+      scheduleBranchId &&
+      !target.branches.some((b) => b.id === scheduleBranchId)
+    ) {
+      throw new BadRequestException(
+        'El turno es de una sucursal a la que el colaborador no pertenece',
+      );
     }
   }
 

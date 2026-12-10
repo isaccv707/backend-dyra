@@ -20,6 +20,16 @@ const STATUS_LABEL = {
   FLAGGED: 'Por revisar',
   ADJUSTED: 'Ajustada',
 } as const;
+const DAY_STATUS_LABEL = {
+  NO_SCHEDULE: 'Sin turno',
+  REST: 'Descanso',
+  HOLIDAY: 'Feriado',
+  PENDING: 'Pendiente',
+  ABSENT: 'Falta',
+  MISSING_CHECK_IN: 'Sin entrada',
+  LATE: 'Retardo',
+  ON_TIME: 'A tiempo',
+} as const;
 const SOURCE_LABEL = { DEVICE: 'Dispositivo', MANUAL: 'Manual' } as const;
 const FLAG_LABEL = {
   OUTSIDE_GEOFENCE: 'Fuera de la sucursal',
@@ -73,6 +83,15 @@ export class AttendanceExportService {
     const summaryRows = summary.days.map((d) => ({
       Usuario: d.userName,
       Fecha: d.date,
+      Estado: DAY_STATUS_LABEL[d.status],
+      Modalidad: MODE_LABEL[d.mode],
+      Turno: d.scheduleName ?? '',
+      'Entrada esperada': d.scheduledStart
+        ? timeFormatter.format(d.scheduledStart)
+        : '',
+      'Salida esperada': d.scheduledEnd
+        ? timeFormatter.format(d.scheduledEnd)
+        : '',
       'Primera entrada': d.firstCheckIn
         ? timeFormatter.format(d.firstCheckIn)
         : '',
@@ -81,6 +100,10 @@ export class AttendanceExportService {
         : '',
       'Horas trabajadas': formatHours(d.workedMinutes),
       Pausas: formatHours(d.breakMinutes),
+      'Horas esperadas': formatHours(d.expectedMinutes),
+      'Horas extra': formatHours(d.overtimeMinutes),
+      'Retardo (min)': d.lateMinutes,
+      'Salida anticipada (min)': d.earlyLeaveMinutes,
       Sesiones: d.sessions,
       Incompleta: d.incomplete ? 'Sí' : 'No',
       'Por revisar': d.flaggedCount,
@@ -88,8 +111,15 @@ export class AttendanceExportService {
 
     const totalRows = summary.users.map((u) => ({
       Usuario: u.userName,
+      'Horas esperadas': formatHours(u.expectedMinutes),
       'Horas trabajadas': formatHours(u.workedMinutes),
+      'Horas extra': formatHours(u.overtimeMinutes),
       'Días trabajados': u.daysWorked,
+      Faltas: u.absences,
+      Retardos: u.lateCount,
+      'Minutos de retardo': u.lateMinutes,
+      'Salidas anticipadas': u.earlyLeaveCount,
+      'Minutos de salida anticipada': u.earlyLeaveMinutes,
       'Sesiones incompletas': u.incompleteSessions,
       'Por revisar': u.flaggedCount,
     }));

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { AttendanceStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import {
@@ -23,37 +23,26 @@ import {
   AttendanceUsersQueryDto,
   FindAttendanceDto,
 } from '../dto/find-attendance.dto';
-import { buildWorkSessions, WorkSession } from '../utils/work-sessions.util';
+import {
+  buildUserDays,
+  DailyRow,
+  eachDate,
+  totalsOf,
+  UserTotals,
+} from '../utils/daily-report.util';
+import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
+import { buildWorkSessions, toLocalDate } from '../utils/work-sessions.util';
+import { AttendanceContextService } from './attendance-context.service';
 
 const SORTABLE_FIELDS = ['recordedAt', 'createdAt', 'user.name'];
-
-export interface AttendanceDayRow {
-  userId: string;
-  userName: string;
-  date: string;
-  firstCheckIn: Date | null;
-  lastCheckOut: Date | null;
-  workedMinutes: number;
-  breakMinutes: number;
-  sessions: number;
-  incomplete: boolean;
-  inProgress: boolean;
-  flaggedCount: number;
-}
-
-export interface AttendanceUserTotal {
-  userId: string;
-  userName: string;
-  workedMinutes: number;
-  daysWorked: number;
-  incompleteSessions: number;
-  flaggedCount: number;
-}
 
 /** Read side: lists, own history and per-day summaries. */
 @Injectable()
 export class AttendanceQueryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly context: AttendanceContextService,
+  ) {}
 
   async findAll(dto: FindAttendanceDto, user: RequestUser) {
     const { skip, take, where, orderBy } = buildPaginatedQuery(dto, {
@@ -102,38 +91,86 @@ export class AttendanceQueryService {
     };
   }
 
+  /**
+   * Per user/day punctuality and hours (schedule, tolerance, holidays) plus
+   * per-user totals. Users with a schedule and no punches get ABSENT days.
+   */
   async summary(dto: AttendanceSummaryQueryDto, user: RequestUser) {
     const range = resolveRange(dto.from, dto.to);
-    const records = await this.fetchForSessions(range, {
-      ...userBranchFilter(user, dto.branchId),
-      ...(dto.userId && { userId: dto.userId }),
-    });
+    const now = new Date();
+    const branchWhere = userBranchFilter(user, dto.branchId);
 
+    const [records, staff] = await Promise.all([
+      this.fetchForSessions(range, {
+        ...branchWhere,
+        ...(dto.userId && { userId: dto.userId }),
+      }),
+      this.listUsers({ branchId: dto.branchId }, user),
+    ]);
+
+    const names = new Map<string, string>();
+    for (const s of staff) {
+      if (!dto.userId || s.id === dto.userId) names.set(s.id, s.name);
+    }
     const byUser = new Map<string, AttendanceRecordWithRelations[]>();
     for (const record of records) {
+      names.set(record.userId, record.user.name);
       const list = byUser.get(record.userId) ?? [];
       list.push(record);
       byUser.set(record.userId, list);
     }
 
-    const days: AttendanceDayRow[] = [];
-    const users: AttendanceUserTotal[] = [];
+    const userIds = [...names.keys()];
+    const [assignments, holidays] = await Promise.all([
+      this.context.findAssignmentsInRange(userIds, range.from, range.to),
+      this.prisma.holiday.findMany({
+        where: {
+          ...branchWhere,
+          date: {
+            gte: dateOnlyToDate(range.from),
+            lte: dateOnlyToDate(range.to),
+          },
+        },
+        select: { branchId: true, date: true },
+      }),
+    ]);
+    const holidayKeys = new Set(
+      holidays.map((h) => `${h.branchId}|${dateToDateOnly(h.date)}`),
+    );
+    const assignmentsByUser = new Map<string, typeof assignments>();
+    for (const a of assignments) {
+      const list = assignmentsByUser.get(a.userId) ?? [];
+      list.push(a);
+      assignmentsByUser.set(a.userId, list);
+    }
 
-    for (const [userId, userRecords] of byUser) {
-      const userName = userRecords[0].user.name;
-      const sessions = this.sessionsInRange(userRecords, range);
-      if (sessions.length === 0) continue;
+    const dates = eachDate(range.from, range.to);
+    const today = toLocalDate(now);
+    const days: DailyRow[] = [];
+    const users: UserTotals[] = [];
 
-      const userDays = this.groupByDay(userId, userName, sessions);
-      days.push(...userDays);
-      users.push({
+    for (const [userId, userName] of names) {
+      const sessions = this.sessionsInRange(byUser.get(userId) ?? [], range);
+      const rows = buildUserDays({
         userId,
         userName,
-        workedMinutes: userDays.reduce((sum, d) => sum + d.workedMinutes, 0),
-        daysWorked: userDays.filter((d) => d.workedMinutes > 0).length,
-        incompleteSessions: sessions.filter((s) => s.incomplete).length,
-        flaggedCount: userDays.reduce((sum, d) => sum + d.flaggedCount, 0),
+        dates,
+        today,
+        sessions,
+        assignments: assignmentsByUser.get(userId) ?? [],
+        holidays: holidayKeys,
+        now,
       });
+      if (rows.length === 0) continue;
+      days.push(...rows);
+      users.push(
+        totalsOf(
+          userId,
+          userName,
+          rows,
+          sessions.filter((s) => s.incomplete).length,
+        ),
+      );
     }
 
     days.sort(
@@ -196,56 +233,5 @@ export class AttendanceQueryService {
     return buildWorkSessions(records).filter(
       (s) => s.date >= range.from && s.date <= range.to,
     );
-  }
-
-  private groupByDay(
-    userId: string,
-    userName: string,
-    sessions: WorkSession<AttendanceRecordWithRelations>[],
-  ): AttendanceDayRow[] {
-    const byDate = new Map<string, AttendanceDayRow>();
-
-    for (const s of sessions) {
-      const row = byDate.get(s.date) ?? {
-        userId,
-        userName,
-        date: s.date,
-        firstCheckIn: null,
-        lastCheckOut: null,
-        workedMinutes: 0,
-        breakMinutes: 0,
-        sessions: 0,
-        incomplete: false,
-        inProgress: false,
-        flaggedCount: 0,
-      };
-
-      row.sessions += 1;
-      row.workedMinutes += s.workedMinutes;
-      row.breakMinutes += s.breakMinutes;
-      row.incomplete ||= s.incomplete;
-      row.inProgress ||= s.inProgress;
-      if (
-        s.checkIn &&
-        (!row.firstCheckIn || s.checkIn.recordedAt < row.firstCheckIn)
-      ) {
-        row.firstCheckIn = s.checkIn.recordedAt;
-      }
-      if (
-        s.checkOut &&
-        (!row.lastCheckOut || s.checkOut.recordedAt > row.lastCheckOut)
-      ) {
-        row.lastCheckOut = s.checkOut.recordedAt;
-      }
-      row.flaggedCount += [
-        s.checkIn,
-        s.checkOut,
-        ...s.breaks.flatMap((b) => [b.start, b.end]),
-      ].filter((r) => r?.status === AttendanceStatus.FLAGGED).length;
-
-      byDate.set(s.date, row);
-    }
-
-    return [...byDate.values()];
   }
 }

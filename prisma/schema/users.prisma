@@ -44,6 +44,8 @@ model User {
   attendancePoliciesUpdated AttendancePolicy[] @relation("AttendancePolicyUpdatedBy")
   workAssignments           WorkAssignment[]   @relation("WorkAssignmentUser")
   workAssignmentsCreated    WorkAssignment[]   @relation("WorkAssignmentCreatedBy")
+  workSchedulesCreated      WorkSchedule[]     @relation("WorkScheduleCreatedBy")
+  holidaysCreated           Holiday[]          @relation("HolidayCreatedBy")
 }
 
 model PasswordResetToken {
