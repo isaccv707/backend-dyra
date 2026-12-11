@@ -1,6 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   AttendanceFlag,
+  AttendanceRequestStatus,
+  AttendanceRequestType,
   AttendanceSource,
   AttendanceStatus,
   AttendanceType,
@@ -61,6 +63,8 @@ export class AttendanceRecordDto {
   adjustedAt!: Date | null;
   adjustmentReason!: string | null;
   originalRecordedAt!: Date | null;
+  /** Solicitud de corrección aprobada que creó o movió la checada. */
+  requestId!: string | null;
   createdAt!: Date;
   updatedAt!: Date;
   user!: AttendanceRefDto;
@@ -103,6 +107,8 @@ export class AttendancePolicyRulesDto {
   @ApiProperty({ enum: EvidenceMode, enumName: 'EvidenceMode' })
   noteMode!: EvidenceMode;
   remoteRequiresBase!: boolean;
+  /** Minutos extra diarios mínimos para contar como horas extra. */
+  overtimeThresholdMin!: number;
 }
 
 export class AttendanceStatusBranchDto extends AttendanceBranchGeofenceDto {
@@ -183,6 +189,8 @@ const DAY_STATUSES = [
   'HOLIDAY',
   'PENDING',
   'ABSENT',
+  'JUSTIFIED',
+  'LEAVE',
   'MISSING_CHECK_IN',
   'LATE',
   'ON_TIME',
@@ -195,7 +203,8 @@ export class AttendanceDayRowDto {
   date!: string;
   /**
    * NO_SCHEDULE sin turno · REST descanso · HOLIDAY feriado · PENDING aún no
-   * termina el turno · ABSENT falta · MISSING_CHECK_IN sin entrada · LATE
+   * termina el turno · ABSENT falta · JUSTIFIED falta justificada · LEAVE
+   * permiso, vacaciones o incapacidad · MISSING_CHECK_IN sin entrada · LATE
    * retardo · ON_TIME a tiempo.
    */
   @ApiProperty({ enum: DAY_STATUSES, enumName: 'AttendanceDayStatus' })
@@ -208,8 +217,11 @@ export class AttendanceDayRowDto {
   firstCheckIn!: Date | null;
   lastCheckOut!: Date | null;
   expectedMinutes!: number;
+  /** Neto: sin pausas registradas ni la comida del turno no registrada. */
   workedMinutes!: number;
   breakMinutes!: number;
+  /** Comida del turno que no se registró como pausa y se descontó. */
+  mealDeductedMinutes!: number;
   lateMinutes!: number;
   earlyLeaveMinutes!: number;
   overtimeMinutes!: number;
@@ -217,6 +229,14 @@ export class AttendanceDayRowDto {
   incomplete!: boolean;
   inProgress!: boolean;
   flaggedCount!: number;
+  /** Una solicitud aprobada justifica el retardo o la salida anticipada del día. */
+  justified!: boolean;
+  @ApiProperty({
+    enum: ['PERMISSION', 'VACATION', 'SICK_LEAVE'],
+    enumName: 'AttendanceLeaveType',
+    nullable: true,
+  })
+  leaveType!: 'PERMISSION' | 'VACATION' | 'SICK_LEAVE' | null;
 }
 
 export class AttendanceUserTotalDto {
@@ -231,6 +251,9 @@ export class AttendanceUserTotalDto {
   earlyLeaveCount!: number;
   earlyLeaveMinutes!: number;
   absences!: number;
+  /** Retardos, salidas anticipadas y faltas justificadas por solicitudes. */
+  justifiedCount!: number;
+  leaveDays!: number;
   incompleteSessions!: number;
   flaggedCount!: number;
 }
@@ -343,4 +366,63 @@ export class HolidayResponseDto {
 
 export class DeletedIdDto {
   id!: string;
+}
+
+export class AttendanceRequestTargetDto {
+  id!: string;
+  @ApiProperty({ enum: AttendanceType, enumName: 'AttendanceType' })
+  type!: AttendanceType;
+  recordedAt!: Date;
+}
+
+export class AttendanceRequestDto {
+  id!: string;
+  @ApiProperty({
+    enum: AttendanceRequestType,
+    enumName: 'AttendanceRequestType',
+  })
+  type!: AttendanceRequestType;
+  @ApiProperty({
+    enum: AttendanceRequestStatus,
+    enumName: 'AttendanceRequestStatus',
+  })
+  status!: AttendanceRequestStatus;
+  userId!: string;
+  branchId!: string;
+  /** YYYY-MM-DD (día local). */
+  dateFrom!: string;
+  /** YYYY-MM-DD (día local). */
+  dateTo!: string;
+  @ApiProperty({
+    enum: AttendanceType,
+    enumName: 'AttendanceType',
+    nullable: true,
+  })
+  punchType!: AttendanceType | null;
+  requestedAt!: Date | null;
+  targetRecordId!: string | null;
+  reason!: string;
+  /** Ver con `GET /attendance/requests/:id/attachment`. */
+  hasAttachment!: boolean;
+  reviewedById!: string | null;
+  reviewedAt!: Date | null;
+  reviewComment!: string | null;
+  createdAt!: Date;
+  updatedAt!: Date;
+  user!: AttendanceRefDto;
+  branch!: AttendanceRefDto;
+  reviewedBy!: AttendanceRefDto | null;
+  targetRecord!: AttendanceRequestTargetDto | null;
+}
+
+export class PaginatedAttendanceRequestsDto {
+  data!: AttendanceRequestDto[];
+  total!: number;
+  page!: number;
+  limit!: number;
+  totalPages!: number;
+}
+
+export class PendingCountDto {
+  count!: number;
 }

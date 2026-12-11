@@ -1,5 +1,12 @@
-import { AttendanceStatus } from '@prisma/client';
-import { DayMetrics, evaluateDay, ScheduleDayLike } from './day-metrics.util';
+import { AttendanceRequestType, AttendanceStatus } from '@prisma/client';
+import {
+  DayExcuse,
+  DayMetrics,
+  evaluateDay,
+  LEAVE_TYPES,
+  LeaveType,
+  ScheduleDayLike,
+} from './day-metrics.util';
 import { resolveDayMode, weekdayOf } from './day-mode.util';
 import type { DayWorkMode, WorkMode } from '@prisma/client';
 import type { PunchLike, WorkSession } from './work-sessions.util';
@@ -44,6 +51,9 @@ export interface UserTotals {
   earlyLeaveCount: number;
   earlyLeaveMinutes: number;
   absences: number;
+  /** Late arrivals, early leaves and absences excused by approved requests. */
+  justifiedCount: number;
+  leaveDays: number;
   incompleteSessions: number;
   flaggedCount: number;
 }
@@ -89,6 +99,10 @@ export function buildUserDays<R extends ReportRecordLike>(input: {
   /** `${branchId}|${YYYY-MM-DD}` of holidays. */
   holidays: Set<string>;
   now: Date;
+  /** Approved requests by `YYYY-MM-DD`. */
+  excuses?: Map<string, DayExcuse>;
+  /** Daily overtime threshold by the schedule's branch id (missing = 0). */
+  overtimeThresholds?: Map<string, number>;
 }): DailyRow[] {
   const byDate = new Map<string, WorkSession<R>[]>();
   for (const s of input.sessions) {
@@ -116,6 +130,10 @@ export function buildUserDays<R extends ReportRecordLike>(input: {
       holiday,
       sessions,
       now: input.now,
+      excuse: input.excuses?.get(date),
+      overtimeThresholdMin: schedule
+        ? (input.overtimeThresholds?.get(schedule.branchId) ?? 0)
+        : 0,
     });
     // A rest day or holiday without punches is not worth a row.
     if (
@@ -156,6 +174,8 @@ export function totalsOf(
 ): UserTotals {
   const sum = (f: (r: DailyRow) => number) =>
     rows.reduce((a, r) => a + f(r), 0);
+  // Excused late arrivals / early leaves don't count against the user.
+  const counted = rows.filter((r) => !r.justified);
   return {
     userId,
     userName,
@@ -163,12 +183,58 @@ export function totalsOf(
     workedMinutes: sum((r) => r.workedMinutes),
     overtimeMinutes: sum((r) => r.overtimeMinutes),
     daysWorked: rows.filter((r) => r.workedMinutes > 0).length,
-    lateCount: rows.filter((r) => r.status === 'LATE').length,
-    lateMinutes: sum((r) => r.lateMinutes),
-    earlyLeaveCount: rows.filter((r) => r.earlyLeaveMinutes > 0).length,
-    earlyLeaveMinutes: sum((r) => r.earlyLeaveMinutes),
+    lateCount: counted.filter((r) => r.status === 'LATE').length,
+    lateMinutes: counted.reduce((a, r) => a + r.lateMinutes, 0),
+    earlyLeaveCount: counted.filter((r) => r.earlyLeaveMinutes > 0).length,
+    earlyLeaveMinutes: counted.reduce((a, r) => a + r.earlyLeaveMinutes, 0),
     absences: rows.filter((r) => r.status === 'ABSENT').length,
+    justifiedCount: rows.filter(
+      (r) =>
+        r.status === 'JUSTIFIED' ||
+        (r.justified && (r.status === 'LATE' || r.earlyLeaveMinutes > 0)),
+    ).length,
+    leaveDays: rows.filter((r) => r.status === 'LEAVE').length,
     incompleteSessions,
     flaggedCount: sum((r) => r.flaggedCount),
   };
+}
+
+/** Approved request fields the report needs (dates as Date @db.Date). */
+export interface ExcuseRequestLike {
+  userId: string;
+  type: AttendanceRequestType;
+  dateFrom: Date;
+  dateTo: Date;
+}
+
+/** Approved requests → userId → `YYYY-MM-DD` → excuse, clipped to [from, to]. */
+export function buildExcuses(
+  requests: ExcuseRequestLike[],
+  from: string,
+  to: string,
+) {
+  const byUser = new Map<string, Map<string, DayExcuse>>();
+  for (const r of requests) {
+    const start = isoDay(r.dateFrom) < from ? from : isoDay(r.dateFrom);
+    const end = isoDay(r.dateTo) > to ? to : isoDay(r.dateTo);
+    if (start > end) continue;
+    const days = byUser.get(r.userId) ?? new Map<string, DayExcuse>();
+    byUser.set(r.userId, days);
+    for (const date of eachDate(start, end)) {
+      const excuse = days.get(date) ?? {
+        late: false,
+        absence: false,
+        leave: null,
+      };
+      if (r.type === AttendanceRequestType.LATE_JUSTIFICATION) {
+        excuse.late = true;
+      } else if (r.type === AttendanceRequestType.ABSENCE_JUSTIFICATION) {
+        excuse.absence = true;
+      } else if ((LEAVE_TYPES as readonly string[]).includes(r.type)) {
+        excuse.leave = r.type as LeaveType;
+      }
+      days.set(date, excuse);
+    }
+  }
+  return byUser;
 }

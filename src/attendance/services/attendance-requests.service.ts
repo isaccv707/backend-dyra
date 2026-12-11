@@ -1,0 +1,534 @@
+import { randomUUID } from 'crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  AttendanceRequest,
+  AttendanceRequestStatus,
+  AttendanceRequestType,
+  Prisma,
+} from '@prisma/client';
+import { isUUID } from 'class-validator';
+import { PrismaService } from 'prisma/prisma/prisma.service';
+import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
+import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { handleDatabaseErrors } from 'src/common/handle-db-errors';
+import {
+  assertBranchAccess,
+  userBranchFilter,
+} from 'src/common/utils/branch-access.util';
+import {
+  buildPaginatedQuery,
+  paginatedResponse,
+} from 'src/common/utils/paginate.util';
+import { startOfLocalDay } from 'src/tickets/constants/business-hours';
+import {
+  ATTENDANCE_REQUEST_FOLDER,
+  MAX_LEAVE_DAYS,
+  MAX_PENDING_REQUESTS,
+  MAX_REQUEST_FUTURE_DAYS,
+  MAX_REQUEST_PAST_DAYS,
+} from '../attendance.constants';
+import {
+  ApproveAttendanceRequestDto,
+  CreateAttendanceRequestDto,
+  FindAttendanceRequestsDto,
+  FindMyAttendanceRequestsDto,
+  PendingRequestsQueryDto,
+  RejectAttendanceRequestDto,
+} from '../dto/attendance-request.dto';
+import { eachDate } from '../utils/daily-report.util';
+import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
+import { LEAVE_TYPES } from '../utils/day-metrics.util';
+import { toLocalDate } from '../utils/work-sessions.util';
+import { AttendancePunchService } from './attendance-punch.service';
+
+const REF = { select: { id: true, name: true } } as const;
+
+const REQUEST_INCLUDE = {
+  user: REF,
+  branch: REF,
+  reviewedBy: REF,
+  targetRecord: { select: { id: true, type: true, recordedAt: true } },
+} satisfies Prisma.AttendanceRequestInclude;
+
+type RequestWithRelations = Prisma.AttendanceRequestGetPayload<{
+  include: typeof REQUEST_INCLUDE;
+}>;
+
+const SORTABLE_FIELDS = ['createdAt', 'dateFrom', 'user.name'];
+const OPEN_STATUSES = [
+  AttendanceRequestStatus.PENDING,
+  AttendanceRequestStatus.APPROVED,
+];
+
+const isLeave = (type: AttendanceRequestType) =>
+  (LEAVE_TYPES as readonly AttendanceRequestType[]).includes(type);
+
+/** `attendance-requests/<userId>/<uuid>`: the only attachments a user may send. */
+export function ownsRequestAttachment(userId: string, publicId: string) {
+  const prefix = `${ATTENDANCE_REQUEST_FOLDER}/${userId}/`;
+  return (
+    publicId.startsWith(prefix) && isUUID(publicId.slice(prefix.length), 4)
+  );
+}
+
+/** Date-only fields as `YYYY-MM-DD`; the attachment id is never exposed. */
+export function toAttendanceRequestResponse(r: RequestWithRelations) {
+  const { attachmentPublicId, ...rest } = r;
+  return {
+    ...rest,
+    dateFrom: dateToDateOnly(r.dateFrom),
+    dateTo: dateToDateOnly(r.dateTo),
+    hasAttachment: !!attachmentPublicId,
+  };
+}
+
+interface ResolvedDates {
+  dateFrom: string;
+  dateTo: string;
+  requestedAt: Date | null;
+}
+
+/**
+ * Self-service requests (corrections, justifications, leaves) and their review
+ * by users with attendance:approve in the request's branch.
+ */
+@Injectable()
+export class AttendanceRequestsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cloudinary: CloudinaryService,
+    private readonly punches: AttendancePunchService,
+  ) {}
+
+  /** Signature to upload one private image; the public_id is chosen here. */
+  createAttachmentSignature(user: RequestUser) {
+    return this.cloudinary.generateSignedPrivateImageUploadParams(
+      `${ATTENDANCE_REQUEST_FOLDER}/${user.id}/${randomUUID()}`,
+    );
+  }
+
+  async create(dto: CreateAttendanceRequestDto, user: RequestUser) {
+    assertBranchAccess(user, dto.branchId);
+    await this.assertActiveBranch(dto.branchId);
+
+    const attachmentPublicId = dto.attachmentPublicId ?? null;
+    if (
+      attachmentPublicId &&
+      !ownsRequestAttachment(user.id, attachmentPublicId)
+    ) {
+      throw new BadRequestException('El archivo no corresponde a tu usuario');
+    }
+
+    const dates =
+      dto.type === AttendanceRequestType.PUNCH_CORRECTION
+        ? await this.resolveCorrection(dto, user)
+        : this.resolveDays(dto);
+
+    const pending = await this.prisma.attendanceRequest.count({
+      where: { userId: user.id, status: AttendanceRequestStatus.PENDING },
+    });
+    if (pending >= MAX_PENDING_REQUESTS) {
+      throw new ConflictException(
+        `Tienes ${MAX_PENDING_REQUESTS} solicitudes pendientes; espera a que se revisen o cancela alguna`,
+      );
+    }
+    await this.assertNoOverlap(dto, dates, user.id);
+
+    try {
+      const created = await this.prisma.attendanceRequest.create({
+        data: {
+          type: dto.type,
+          userId: user.id,
+          branchId: dto.branchId,
+          dateFrom: dateOnlyToDate(dates.dateFrom),
+          dateTo: dateOnlyToDate(dates.dateTo),
+          punchType:
+            dto.type === AttendanceRequestType.PUNCH_CORRECTION
+              ? dto.punchType
+              : null,
+          requestedAt: dates.requestedAt,
+          targetRecordId:
+            dto.type === AttendanceRequestType.PUNCH_CORRECTION
+              ? (dto.targetRecordId ?? null)
+              : null,
+          reason: dto.reason.trim(),
+          attachmentPublicId,
+        },
+        include: REQUEST_INCLUDE,
+      });
+      return toAttendanceRequestResponse(created);
+    } catch (error) {
+      handleDatabaseErrors(error, 'AttendanceRequest');
+    }
+  }
+
+  async findMine(dto: FindMyAttendanceRequestsDto, user: RequestUser) {
+    return this.list(dto, { userId: user.id });
+  }
+
+  async findAll(dto: FindAttendanceRequestsDto, actor: RequestUser) {
+    return this.list(dto, {
+      ...userBranchFilter(actor, dto.branchId),
+      ...(dto.userId && { userId: dto.userId }),
+    });
+  }
+
+  /** Pending requests the actor can review (own ones excluded). */
+  async pendingCount(dto: PendingRequestsQueryDto, actor: RequestUser) {
+    const count = await this.prisma.attendanceRequest.count({
+      where: {
+        ...userBranchFilter(actor, dto.branchId),
+        status: AttendanceRequestStatus.PENDING,
+        userId: { not: actor.id },
+      },
+    });
+    return { count };
+  }
+
+  /** Owner, or a reviewer of the request's branch; anyone else gets 404. */
+  async getAttachmentUrl(id: string, actor: RequestUser) {
+    const request = await this.prisma.attendanceRequest.findUnique({
+      where: { id },
+      select: { userId: true, branchId: true, attachmentPublicId: true },
+    });
+    const isOwner = request?.userId === actor.id;
+    const isReviewer =
+      !!request &&
+      actor.role.permissions.includes('attendance:approve') &&
+      (actor.branches.length === 0 ||
+        actor.branches.some((b) => b.id === request.branchId));
+    if (!request || (!isOwner && !isReviewer)) {
+      throw new NotFoundException('Solicitud no encontrada');
+    }
+    if (
+      !request.attachmentPublicId ||
+      !ownsRequestAttachment(request.userId, request.attachmentPublicId)
+    ) {
+      throw new NotFoundException('La solicitud no tiene archivo adjunto');
+    }
+    return this.cloudinary.getSignedImageUrl(request.attachmentPublicId);
+  }
+
+  async cancel(id: string, user: RequestUser) {
+    const request = await this.prisma.attendanceRequest.findUnique({
+      where: { id },
+      select: { userId: true },
+    });
+    if (!request || request.userId !== user.id) {
+      throw new NotFoundException('Solicitud no encontrada');
+    }
+    const { count } = await this.prisma.attendanceRequest.updateMany({
+      where: { id, status: AttendanceRequestStatus.PENDING },
+      data: { status: AttendanceRequestStatus.CANCELLED },
+    });
+    if (count === 0) {
+      throw new ConflictException(
+        'Solo se pueden cancelar solicitudes pendientes',
+      );
+    }
+    return this.findOne(id);
+  }
+
+  async approve(
+    id: string,
+    dto: ApproveAttendanceRequestDto,
+    actor: RequestUser,
+  ) {
+    const request = await this.findReviewable(id, actor);
+    if (request.type === AttendanceRequestType.PUNCH_CORRECTION) {
+      await this.punches.assertUserBelongsToBranch(
+        request.userId,
+        request.branchId,
+      );
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.claim(
+          tx,
+          id,
+          AttendanceRequestStatus.APPROVED,
+          dto.comment,
+          actor,
+        );
+        if (request.type === AttendanceRequestType.PUNCH_CORRECTION) {
+          await this.punches.applyCorrection(
+            tx,
+            {
+              requestId: request.id,
+              userId: request.userId,
+              branchId: request.branchId,
+              punchType: request.punchType!,
+              requestedAt: request.requestedAt!,
+              targetRecordId: request.targetRecordId,
+              reason: request.reason,
+            },
+            actor,
+          );
+        }
+      });
+    } catch (error) {
+      handleDatabaseErrors(error, 'AttendanceRequest');
+    }
+    return this.findOne(id);
+  }
+
+  async reject(
+    id: string,
+    dto: RejectAttendanceRequestDto,
+    actor: RequestUser,
+  ) {
+    await this.findReviewable(id, actor);
+    await this.prisma.$transaction((tx) =>
+      this.claim(tx, id, AttendanceRequestStatus.REJECTED, dto.comment, actor),
+    );
+    return this.findOne(id);
+  }
+
+  private async list(
+    dto: FindMyAttendanceRequestsDto,
+    scope: Prisma.AttendanceRequestWhereInput,
+  ) {
+    const { skip, take, where, orderBy } = buildPaginatedQuery(dto, {
+      searchFields: ['user.name'],
+      defaultSort: { createdAt: 'desc' },
+      allowedFields: SORTABLE_FIELDS,
+    });
+    const finalWhere: Prisma.AttendanceRequestWhereInput = {
+      ...where,
+      ...scope,
+      ...(dto.status && { status: dto.status }),
+      ...(dto.type && { type: dto.type }),
+    };
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.attendanceRequest.findMany({
+        skip,
+        take,
+        where: finalWhere,
+        orderBy,
+        include: REQUEST_INCLUDE,
+      }),
+      this.prisma.attendanceRequest.count({ where: finalWhere }),
+    ]);
+    return paginatedResponse(
+      data.map(toAttendanceRequestResponse),
+      total,
+      dto.page ?? 1,
+      dto.limit ?? 10,
+    );
+  }
+
+  private async findOne(id: string) {
+    const request = await this.prisma.attendanceRequest.findUniqueOrThrow({
+      where: { id },
+      include: REQUEST_INCLUDE,
+    });
+    return toAttendanceRequestResponse(request);
+  }
+
+  /** 404 / 403 (foreign branch or own request) before any review. */
+  private async findReviewable(
+    id: string,
+    actor: RequestUser,
+  ): Promise<AttendanceRequest> {
+    const request = await this.prisma.attendanceRequest.findUnique({
+      where: { id },
+    });
+    if (!request) throw new NotFoundException('Solicitud no encontrada');
+    assertBranchAccess(actor, request.branchId);
+    if (request.userId === actor.id) {
+      throw new ForbiddenException('No puedes revisar tus propias solicitudes');
+    }
+    if (request.status !== AttendanceRequestStatus.PENDING) {
+      throw new ConflictException('La solicitud ya fue revisada o cancelada');
+    }
+    return request;
+  }
+
+  /** Moves PENDING → status only if nobody else reviewed it first. */
+  private async claim(
+    tx: Prisma.TransactionClient,
+    id: string,
+    status: AttendanceRequestStatus,
+    comment: string | undefined,
+    actor: RequestUser,
+  ) {
+    const { count } = await tx.attendanceRequest.updateMany({
+      where: { id, status: AttendanceRequestStatus.PENDING },
+      data: {
+        status,
+        reviewedById: actor.id,
+        reviewedAt: new Date(),
+        reviewComment: comment?.trim() || null,
+      },
+    });
+    if (count === 0) {
+      throw new ConflictException('La solicitud ya fue revisada o cancelada');
+    }
+  }
+
+  private async resolveCorrection(
+    dto: CreateAttendanceRequestDto,
+    user: RequestUser,
+  ): Promise<ResolvedDates> {
+    if (!dto.punchType || !dto.requestedAt) {
+      throw new BadRequestException(
+        'La corrección necesita el tipo de checada y la hora',
+      );
+    }
+    const requestedAt = new Date(dto.requestedAt);
+    if (requestedAt.getTime() > Date.now()) {
+      throw new BadRequestException('La checada no puede estar en el futuro');
+    }
+    const date = toLocalDate(requestedAt);
+    this.assertNotTooOld(date);
+
+    if (dto.targetRecordId) {
+      const record = await this.prisma.attendanceRecord.findUnique({
+        where: { id: dto.targetRecordId },
+        select: { userId: true, type: true, branchId: true },
+      });
+      if (!record || record.userId !== user.id) {
+        throw new NotFoundException('Checada no encontrada');
+      }
+      if (record.type !== dto.punchType) {
+        throw new BadRequestException(
+          'El tipo no coincide con la checada a corregir',
+        );
+      }
+      if (record.branchId !== dto.branchId) {
+        throw new BadRequestException(
+          'La sucursal no coincide con la checada a corregir',
+        );
+      }
+    }
+    return { dateFrom: date, dateTo: date, requestedAt };
+  }
+
+  private resolveDays(dto: CreateAttendanceRequestDto): ResolvedDates {
+    if (dto.punchType || dto.requestedAt || dto.targetRecordId) {
+      throw new BadRequestException(
+        'Solo las correcciones de checada llevan tipo y hora',
+      );
+    }
+    if (!dto.dateFrom) {
+      throw new BadRequestException('Indica la fecha de la solicitud');
+    }
+    const today = toLocalDate(new Date());
+    const dateFrom = this.assertRealDate(dto.dateFrom);
+    this.assertNotTooOld(dateFrom);
+
+    if (!isLeave(dto.type)) {
+      if (dto.dateTo && dto.dateTo !== dateFrom) {
+        throw new BadRequestException('Las justificaciones son de un solo día');
+      }
+      if (dateFrom > today) {
+        throw new BadRequestException(
+          'No se puede justificar un día que no ha pasado',
+        );
+      }
+      return { dateFrom, dateTo: dateFrom, requestedAt: null };
+    }
+
+    const dateTo = dto.dateTo ? this.assertRealDate(dto.dateTo) : dateFrom;
+    if (dateTo < dateFrom) {
+      throw new BadRequestException(
+        'La fecha final no puede ser anterior a la inicial',
+      );
+    }
+    if (eachDate(dateFrom, dateTo).length > MAX_LEAVE_DAYS) {
+      throw new BadRequestException(
+        `Una solicitud no puede cubrir más de ${MAX_LEAVE_DAYS} días`,
+      );
+    }
+    const latest = toLocalDate(startOfLocalDay(today, MAX_REQUEST_FUTURE_DAYS));
+    if (dateTo > latest) {
+      throw new BadRequestException(
+        `Solo se puede solicitar hasta ${MAX_REQUEST_FUTURE_DAYS} días adelante`,
+      );
+    }
+    return { dateFrom, dateTo, requestedAt: null };
+  }
+
+  private async assertNoOverlap(
+    dto: CreateAttendanceRequestDto,
+    dates: ResolvedDates,
+    userId: string,
+  ) {
+    const base: Prisma.AttendanceRequestWhereInput = {
+      userId,
+      status: { in: OPEN_STATUSES },
+      dateFrom: { lte: dateOnlyToDate(dates.dateTo) },
+      dateTo: { gte: dateOnlyToDate(dates.dateFrom) },
+    };
+
+    if (dto.type === AttendanceRequestType.PUNCH_CORRECTION) {
+      if (!dto.targetRecordId) return;
+      const duplicate = await this.prisma.attendanceRequest.findFirst({
+        where: {
+          userId,
+          status: AttendanceRequestStatus.PENDING,
+          targetRecordId: dto.targetRecordId,
+        },
+        select: { id: true },
+      });
+      if (duplicate) {
+        throw new ConflictException(
+          'Ya hay una corrección pendiente de esa checada',
+        );
+      }
+      return;
+    }
+
+    const where: Prisma.AttendanceRequestWhereInput = isLeave(dto.type)
+      ? { ...base, type: { in: [...LEAVE_TYPES] } }
+      : { ...base, type: dto.type };
+    const overlap = await this.prisma.attendanceRequest.findFirst({
+      where,
+      select: { id: true },
+    });
+    if (overlap) {
+      throw new ConflictException(
+        isLeave(dto.type)
+          ? 'Ya tienes un permiso, vacaciones o incapacidad en esas fechas'
+          : 'Ya hay una solicitud igual para ese día',
+      );
+    }
+  }
+
+  private assertNotTooOld(date: string) {
+    const today = toLocalDate(new Date());
+    const earliest = toLocalDate(
+      startOfLocalDay(today, -MAX_REQUEST_PAST_DAYS),
+    );
+    if (date < earliest) {
+      throw new BadRequestException(
+        `Solo se pueden hacer solicitudes de los últimos ${MAX_REQUEST_PAST_DAYS} días`,
+      );
+    }
+  }
+
+  private assertRealDate(date: string) {
+    const parsed = dateOnlyToDate(date);
+    if (Number.isNaN(parsed.getTime()) || dateToDateOnly(parsed) !== date) {
+      throw new BadRequestException('La fecha no es válida');
+    }
+    return date;
+  }
+
+  private async assertActiveBranch(branchId: string) {
+    const branch = await this.prisma.branch.findUnique({
+      where: { id: branchId },
+      select: { isActive: true },
+    });
+    if (!branch || !branch.isActive) {
+      throw new NotFoundException('Sucursal no encontrada o inactiva');
+    }
+  }
+}

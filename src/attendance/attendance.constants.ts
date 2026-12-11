@@ -31,7 +31,11 @@ export const ATTENDANCE_POLICY_DEFAULTS = {
   photoMode: 'OFF',
   noteMode: 'REQUIRED_WHEN_FLAGGED',
   remoteRequiresBase: false,
+  overtimeThresholdMin: 15,
 } as const;
+
+/** Bounds of the daily overtime threshold (minutes). */
+export const MAX_OVERTIME_THRESHOLD_MIN = 120;
 
 /** Cloudinary folder of punch selfies: `attendance/<userId>/<uuid>`. */
 export const ATTENDANCE_PHOTO_FOLDER = 'attendance';
@@ -42,3 +46,18 @@ export const MAX_BULK_ASSIGNMENT_USERS = 200;
 /** Schedule bounds. */
 export const MAX_SCHEDULE_TOLERANCE_MIN = 120;
 export const MAX_SCHEDULE_BREAK_MIN = 240;
+
+/** Cloudinary folder of request attachments: `attendance-requests/<userId>/<uuid>`. */
+export const ATTENDANCE_REQUEST_FOLDER = 'attendance-requests';
+
+/** How far back (days) a correction, justification or leave may reach. */
+export const MAX_REQUEST_PAST_DAYS = 31;
+
+/** How far ahead (days) a leave may be requested. */
+export const MAX_REQUEST_FUTURE_DAYS = 365;
+
+/** Longest leave (days) of a single request. */
+export const MAX_LEAVE_DAYS = 31;
+
+/** Pending requests a user may have open at once. */
+export const MAX_PENDING_REQUESTS = 20;
