@@ -26,9 +26,16 @@ const DAY_STATUS_LABEL = {
   HOLIDAY: 'Feriado',
   PENDING: 'Pendiente',
   ABSENT: 'Falta',
+  JUSTIFIED: 'Falta justificada',
+  LEAVE: 'Permiso',
   MISSING_CHECK_IN: 'Sin entrada',
   LATE: 'Retardo',
   ON_TIME: 'A tiempo',
+} as const;
+const LEAVE_LABEL = {
+  PERMISSION: 'Permiso',
+  VACATION: 'Vacaciones',
+  SICK_LEAVE: 'Incapacidad',
 } as const;
 const SOURCE_LABEL = { DEVICE: 'Dispositivo', MANUAL: 'Manual' } as const;
 const FLAG_LABEL = {
@@ -83,7 +90,10 @@ export class AttendanceExportService {
     const summaryRows = summary.days.map((d) => ({
       Usuario: d.userName,
       Fecha: d.date,
-      Estado: DAY_STATUS_LABEL[d.status],
+      Estado: d.leaveType
+        ? LEAVE_LABEL[d.leaveType]
+        : DAY_STATUS_LABEL[d.status],
+      Justificado: d.justified ? 'Sí' : 'No',
       Modalidad: MODE_LABEL[d.mode],
       Turno: d.scheduleName ?? '',
       'Entrada esperada': d.scheduledStart
@@ -100,6 +110,7 @@ export class AttendanceExportService {
         : '',
       'Horas trabajadas': formatHours(d.workedMinutes),
       Pausas: formatHours(d.breakMinutes),
+      'Comida no registrada (min)': d.mealDeductedMinutes,
       'Horas esperadas': formatHours(d.expectedMinutes),
       'Horas extra': formatHours(d.overtimeMinutes),
       'Retardo (min)': d.lateMinutes,
@@ -116,6 +127,8 @@ export class AttendanceExportService {
       'Horas extra': formatHours(u.overtimeMinutes),
       'Días trabajados': u.daysWorked,
       Faltas: u.absences,
+      Justificados: u.justifiedCount,
+      'Días de permiso': u.leaveDays,
       Retardos: u.lateCount,
       'Minutos de retardo': u.lateMinutes,
       'Salidas anticipadas': u.earlyLeaveCount,

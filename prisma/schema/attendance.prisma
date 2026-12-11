@@ -106,6 +106,12 @@ model AttendanceRecord {
   adjustmentReason   String?   @map("adjustment_reason") @db.Text
   originalRecordedAt DateTime? @map("original_recorded_at")
 
+  /// Approved punch-correction request that created or moved this punch.
+  requestId          String?             @map("request_id")
+  request            AttendanceRequest?  @relation("AttendanceRecordRequest", fields: [requestId], references: [id])
+  /// Correction requests that point at this punch (to move its time).
+  correctionRequests AttendanceRequest[] @relation("AttendanceRequestTarget")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -149,14 +155,17 @@ model AttendanceZone {
 
 /// Evidence and remote rules of a branch. No row = ATTENDANCE_POLICY_DEFAULTS.
 model AttendancePolicy {
-  id                 String       @id @default(uuid())
-  branchId           String       @unique @map("branch_id")
-  branch             Branch       @relation(fields: [branchId], references: [id])
-  photoMode          EvidenceMode @default(OFF) @map("photo_mode")
-  noteMode           EvidenceMode @default(REQUIRED_WHEN_FLAGGED) @map("note_mode")
+  id                   String       @id @default(uuid())
+  branchId             String       @unique @map("branch_id")
+  branch               Branch       @relation(fields: [branchId], references: [id])
+  photoMode            EvidenceMode @default(OFF) @map("photo_mode")
+  noteMode             EvidenceMode @default(REQUIRED_WHEN_FLAGGED) @map("note_mode")
   /// Remote punches must fall inside one of the user's REMOTE_BASE zones
   /// (only when the user has one); otherwise anywhere is fine.
-  remoteRequiresBase Boolean      @default(false) @map("remote_requires_base")
+  remoteRequiresBase   Boolean      @default(false) @map("remote_requires_base")
+  /// Daily overtime below this many minutes doesn't count (punching a few
+  /// minutes late isn't overtime).
+  overtimeThresholdMin Int          @default(15) @map("overtime_threshold_min")
 
   updatedById String? @map("updated_by_id")
   updatedBy   User?   @relation("AttendancePolicyUpdatedBy", fields: [updatedById], references: [id])
@@ -251,4 +260,67 @@ model Holiday {
 
   @@unique([branchId, date])
   @@map("holidays")
+}
+
+/// PUNCH_CORRECTION: forgotten punch (no target) or wrong time (target).
+/// LATE_/ABSENCE_JUSTIFICATION: excuse a late arrival / absence of one day.
+/// PERMISSION, VACATION, SICK_LEAVE: leave over a range of days.
+enum AttendanceRequestType {
+  PUNCH_CORRECTION
+  LATE_JUSTIFICATION
+  ABSENCE_JUSTIFICATION
+  PERMISSION
+  VACATION
+  SICK_LEAVE
+}
+
+enum AttendanceRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Self-service request of a user, reviewed by someone with attendance:approve
+/// in its branch (never the requester).
+model AttendanceRequest {
+  id     String                  @id @default(uuid())
+  type   AttendanceRequestType
+  status AttendanceRequestStatus @default(PENDING)
+
+  userId String @map("user_id")
+  user   User   @relation("AttendanceRequestUser", fields: [userId], references: [id])
+
+  branchId String @map("branch_id")
+  branch   Branch @relation(fields: [branchId], references: [id])
+
+  /// Local days covered (date-only). One day except for leaves.
+  dateFrom DateTime @map("date_from") @db.Date
+  dateTo   DateTime @map("date_to") @db.Date
+
+  /// PUNCH_CORRECTION only: punch type and proposed time.
+  punchType      AttendanceType?   @map("punch_type")
+  requestedAt    DateTime?         @map("requested_at")
+  /// PUNCH_CORRECTION of an existing punch (null = forgotten punch).
+  targetRecordId String?           @map("target_record_id")
+  targetRecord   AttendanceRecord? @relation("AttendanceRequestTarget", fields: [targetRecordId], references: [id])
+
+  reason             String  @db.Text
+  /// Private image (Cloudinary `authenticated`, prefix `attendance-requests/<userId>/`).
+  attachmentPublicId String? @map("attachment_public_id")
+
+  reviewedById  String?   @map("reviewed_by_id")
+  reviewedBy    User?     @relation("AttendanceRequestReviewedBy", fields: [reviewedById], references: [id])
+  reviewedAt    DateTime? @map("reviewed_at")
+  reviewComment String?   @map("review_comment") @db.Text
+
+  /// Punches created or moved by approving this request.
+  records AttendanceRecord[] @relation("AttendanceRecordRequest")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([branchId, status])
+  @@index([userId, dateFrom])
+  @@map("attendance_requests")
 }

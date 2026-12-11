@@ -1,7 +1,8 @@
 export const PERMISSIONS = [
   {
     action: 'attendance:check',
-    description: 'Registrar entradas y salidas propias y ver su historial',
+    description:
+      'Registrar entradas y salidas propias, ver su historial y hacer solicitudes (correcciones, justificaciones, permisos)',
   },
   {
     action: 'attendance:read',
@@ -16,6 +17,11 @@ export const PERMISSIONS = [
     action: 'attendance:configure',
     description:
       'Configurar zonas, políticas de evidencia, modalidades, turnos y feriados',
+  },
+  {
+    action: 'attendance:approve',
+    description:
+      'Aprobar o rechazar solicitudes de asistencia de los usuarios de sus sucursales',
   },
 
   { action: 'authors:create', description: 'Crear autores' },

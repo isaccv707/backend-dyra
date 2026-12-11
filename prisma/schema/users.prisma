@@ -36,16 +36,18 @@ model User {
 
   contactMessageStatusChanges ContactMessageStatusChange[] @relation("ContactMessageStatusChangedBy")
 
-  attendanceRecords         AttendanceRecord[] @relation("AttendanceUser")
-  attendanceRecordsCreated  AttendanceRecord[] @relation("AttendanceCreatedBy")
-  attendanceRecordsAdjusted AttendanceRecord[] @relation("AttendanceAdjustedBy")
-  attendanceZones           AttendanceZone[]   @relation("AttendanceZoneUser")
-  attendanceZonesCreated    AttendanceZone[]   @relation("AttendanceZoneCreatedBy")
-  attendancePoliciesUpdated AttendancePolicy[] @relation("AttendancePolicyUpdatedBy")
-  workAssignments           WorkAssignment[]   @relation("WorkAssignmentUser")
-  workAssignmentsCreated    WorkAssignment[]   @relation("WorkAssignmentCreatedBy")
-  workSchedulesCreated      WorkSchedule[]     @relation("WorkScheduleCreatedBy")
-  holidaysCreated           Holiday[]          @relation("HolidayCreatedBy")
+  attendanceRecords          AttendanceRecord[]  @relation("AttendanceUser")
+  attendanceRecordsCreated   AttendanceRecord[]  @relation("AttendanceCreatedBy")
+  attendanceRecordsAdjusted  AttendanceRecord[]  @relation("AttendanceAdjustedBy")
+  attendanceZones            AttendanceZone[]    @relation("AttendanceZoneUser")
+  attendanceZonesCreated     AttendanceZone[]    @relation("AttendanceZoneCreatedBy")
+  attendancePoliciesUpdated  AttendancePolicy[]  @relation("AttendancePolicyUpdatedBy")
+  workAssignments            WorkAssignment[]    @relation("WorkAssignmentUser")
+  workAssignmentsCreated     WorkAssignment[]    @relation("WorkAssignmentCreatedBy")
+  workSchedulesCreated       WorkSchedule[]      @relation("WorkScheduleCreatedBy")
+  holidaysCreated            Holiday[]           @relation("HolidayCreatedBy")
+  attendanceRequests         AttendanceRequest[] @relation("AttendanceRequestUser")
+  attendanceRequestsReviewed AttendanceRequest[] @relation("AttendanceRequestReviewedBy")
 }
 
 model PasswordResetToken {

@@ -25,6 +25,7 @@ export const POLICY_SELECT = {
   photoMode: true,
   noteMode: true,
   remoteRequiresBase: true,
+  overtimeThresholdMin: true,
 } satisfies Prisma.AttendancePolicySelect;
 
 export type EffectivePolicy = Prisma.AttendancePolicyGetPayload<{

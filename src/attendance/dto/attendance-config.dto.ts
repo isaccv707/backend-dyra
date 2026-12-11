@@ -22,6 +22,7 @@ import {
 } from 'class-validator';
 import {
   MAX_BULK_ASSIGNMENT_USERS,
+  MAX_OVERTIME_THRESHOLD_MIN,
   MAX_ZONE_RADIUS_M,
   MIN_ZONE_RADIUS_M,
 } from '../attendance.constants';
@@ -124,6 +125,16 @@ export class UpsertAttendancePolicyDto {
   /** Checadas remotas deben caer en un punto base del colaborador (si tiene). */
   @IsBoolean()
   remoteRequiresBase!: boolean;
+
+  /**
+   * Minutos extra diarios por debajo de los cuales no cuentan como horas extra
+   * (0 = todo cuenta). Omitido = se conserva el valor actual (15 por defecto).
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_OVERTIME_THRESHOLD_MIN)
+  overtimeThresholdMin?: number;
 }
 
 export class WorkAssignmentInputDto {
