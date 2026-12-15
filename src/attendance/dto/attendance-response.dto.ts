@@ -3,6 +3,7 @@ import {
   AttendanceFlag,
   AttendanceRequestStatus,
   AttendanceRequestType,
+  AttendanceReviewerRole,
   AttendanceSource,
   AttendanceStatus,
   AttendanceType,
@@ -375,6 +376,11 @@ export class AttendanceRequestTargetDto {
   recordedAt!: Date;
 }
 
+export class AttendanceRequestUserDto extends AttendanceRefDto {
+  /** Jefe directo actual; null = solo la revisa Recursos Humanos. */
+  manager!: AttendanceRefDto | null;
+}
+
 export class AttendanceRequestDto {
   id!: string;
   @ApiProperty({
@@ -407,9 +413,17 @@ export class AttendanceRequestDto {
   reviewedById!: string | null;
   reviewedAt!: Date | null;
   reviewComment!: string | null;
+  @ApiProperty({
+    enum: AttendanceReviewerRole,
+    enumName: 'AttendanceReviewerRole',
+    nullable: true,
+  })
+  reviewedAs!: AttendanceReviewerRole | null;
+  /** Está pendiente y quien consulta puede aprobarla o rechazarla. */
+  canReview!: boolean;
   createdAt!: Date;
   updatedAt!: Date;
-  user!: AttendanceRefDto;
+  user!: AttendanceRequestUserDto;
   branch!: AttendanceRefDto;
   reviewedBy!: AttendanceRefDto | null;
   targetRecord!: AttendanceRequestTargetDto | null;
@@ -424,5 +438,8 @@ export class PaginatedAttendanceRequestsDto {
 }
 
 export class PendingCountDto {
+  /** Pendientes que puede revisar, sin duplicar. */
   count!: number;
+  /** Las de sus subordinados directos. */
+  teamCount!: number;
 }

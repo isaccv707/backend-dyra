@@ -41,7 +41,11 @@ import {
 import { UserThrottlerGuard } from './guards/user-throttler.guard';
 import { AttendanceRequestsService } from './services/attendance-requests.service';
 
-/** Self-service requests (attendance:check) and their review (attendance:approve). */
+/**
+ * Self-service requests (attendance:check) and their review. A direct manager
+ * needs no extra permission, so the review routes accept attendance:check and the
+ * service decides who may see or review each request.
+ */
 @ApiTags('attendance')
 @ApiBearerAuth()
 @Controller('attendance/requests')
@@ -131,10 +135,10 @@ export class AttendanceRequestsController {
   @ApiOperation({
     summary: 'Bandeja de solicitudes',
     description:
-      'Solicitudes de las sucursales del usuario. Filtros: estatus, tipo, sucursal, usuario; búsqueda por nombre.',
+      '`scope=TEAM`: las de sus subordinados directos. `scope=BRANCH` (attendance:approve): las de sus sucursales. Filtros: estatus, tipo, sucursal, usuario; búsqueda por nombre.',
   })
   @ApiResponse({ status: 200, type: PaginatedAttendanceRequestsDto })
-  @Permissions('attendance:approve')
+  @AnyPermissions('attendance:check', 'attendance:approve')
   @Get()
   findAll(
     @Query() dto: FindAttendanceRequestsDto,
@@ -148,7 +152,7 @@ export class AttendanceRequestsController {
     description: 'Sin contar las propias.',
   })
   @ApiResponse({ status: 200, type: PendingCountDto })
-  @Permissions('attendance:approve')
+  @AnyPermissions('attendance:check', 'attendance:approve')
   @Get('pending-count')
   pendingCount(
     @Query() dto: PendingRequestsQueryDto,
@@ -160,19 +164,19 @@ export class AttendanceRequestsController {
   @ApiOperation({
     summary: 'Aprobar solicitud',
     description:
-      'Una corrección aprobada crea la checada olvidada (MANUAL) o corrige la hora de la existente (ADJUSTED), respetando la secuencia. Justificaciones y permisos se reflejan en el resumen. No se pueden aprobar solicitudes propias.',
+      'Una corrección aprobada crea la checada olvidada (MANUAL) o corrige la hora de la existente (ADJUSTED), respetando la secuencia. Justificaciones y permisos se reflejan en el resumen. La resuelve el jefe directo actual o quien tenga attendance:approve en la sucursal; nunca la propia.',
   })
   @ApiParam({ name: 'id', description: 'Identificador de la solicitud.' })
   @ApiResponse({ status: 200, type: AttendanceRequestDto })
   @ApiResponse({
     status: 403,
-    description: 'Sucursal ajena o solicitud propia.',
+    description: 'Solicitud propia, o no es su jefe directo ni RH.',
   })
   @ApiResponse({
     status: 409,
     description: 'Ya revisada o la corrección rompe la secuencia de checadas.',
   })
-  @Permissions('attendance:approve')
+  @AnyPermissions('attendance:check', 'attendance:approve')
   @Patch(':id/approve')
   approve(
     @Param('id', ParseUUIDPipe) id: string,
@@ -191,10 +195,10 @@ export class AttendanceRequestsController {
   @ApiResponse({ status: 200, type: AttendanceRequestDto })
   @ApiResponse({
     status: 403,
-    description: 'Sucursal ajena o solicitud propia.',
+    description: 'Solicitud propia, o no es su jefe directo ni RH.',
   })
   @ApiResponse({ status: 409, description: 'Ya revisada.' })
-  @Permissions('attendance:approve')
+  @AnyPermissions('attendance:check', 'attendance:approve')
   @Patch(':id/reject')
   reject(
     @Param('id', ParseUUIDPipe) id: string,

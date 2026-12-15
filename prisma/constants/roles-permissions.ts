@@ -44,6 +44,23 @@ export const PERMISSIONS = [
   { action: 'customers:update', description: 'Actualizar clientes' },
   { action: 'customers:delete', description: 'Eliminar clientes' },
 
+  { action: 'departments:create', description: 'Crear departamentos' },
+  { action: 'departments:read', description: 'Leer departamentos' },
+  {
+    action: 'departments:update',
+    description: 'Editar, activar y desactivar departamentos',
+  },
+
+  {
+    action: 'org-chart:read',
+    description: 'Ver el organigrama de sus sucursales',
+  },
+  {
+    action: 'org-chart:update',
+    description:
+      'Asignar departamento, puesto y jefe directo (el jefe directo revisa las solicitudes de su equipo)',
+  },
+
   {
     action: 'device-catalog:create',
     description: 'Crear modelos de catálogo de equipos',

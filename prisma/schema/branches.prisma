@@ -48,6 +48,8 @@ model Branch {
   studyProviders  StudyProvider[]
   schedules       BranchSchedule[]
   users           User[]
+  primaryUsers    User[]           @relation("UserPrimaryBranch")
+  departments     Department[]
   quotations      Quotation[]
 
   attendanceRecords AttendanceRecord[]

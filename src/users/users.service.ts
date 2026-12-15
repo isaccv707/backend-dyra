@@ -16,6 +16,7 @@ import {
   paginatedResponse,
 } from '../common/utils/paginate.util';
 import type { RequestUser } from '../auth/interfaces/request-user.interface';
+import { reassignReports } from '../org-chart/utils/org-hierarchy.util';
 
 const USER_SELECT = {
   id: true,
@@ -34,6 +35,10 @@ const USER_SELECT = {
   branches: {
     select: { id: true, name: true },
   },
+  position: true,
+  primaryBranchId: true,
+  department: { select: { id: true, name: true } },
+  manager: { select: { id: true, name: true } },
 } satisfies Prisma.UserSelect;
 
 const ADMIN_ROLE_NAME = 'Administrador';
@@ -205,6 +210,16 @@ export class UsersService {
       }
     }
 
+    if (
+      branchIds?.length &&
+      user.primaryBranchId &&
+      !branchIds.includes(user.primaryBranchId)
+    ) {
+      throw new ConflictException(
+        'No puedes quitar la sucursal base del usuario; cámbiala primero en el organigrama',
+      );
+    }
+
     if (roleId) {
       const role = await this.prisma.role.findUnique({
         where: { id: roleId },
@@ -226,20 +241,22 @@ export class UsersService {
       : undefined;
 
     try {
+      const data: Prisma.UserUpdateInput = {
+        ...userData,
+        ...(hashedPassword && { password: hashedPassword }),
+        // New password or deactivation revokes the user's open sessions.
+        ...((hashedPassword || userData.isActive === false) && {
+          tokenVersion: { increment: 1 },
+        }),
+        ...(roleId && { role: { connect: { id: roleId } } }),
+        ...(branchIds !== undefined && {
+          branches: { set: branchIds.map((id) => ({ id })) },
+        }),
+      };
+      if (userData.isActive === false) return await this.deactivate(id, data);
       return await this.prisma.user.update({
         where: { id },
-        data: {
-          ...userData,
-          ...(hashedPassword && { password: hashedPassword }),
-          // New password or deactivation revokes the user's open sessions.
-          ...((hashedPassword || userData.isActive === false) && {
-            tokenVersion: { increment: 1 },
-          }),
-          ...(roleId && { role: { connect: { id: roleId } } }),
-          ...(branchIds !== undefined && {
-            branches: { set: branchIds.map((id) => ({ id })) },
-          }),
-        },
+        data,
         select: USER_SELECT,
       });
     } catch (error) {
@@ -262,9 +279,9 @@ export class UsersService {
     }
 
     try {
-      return await this.prisma.user.delete({
-        where: { id },
-        select: USER_SELECT,
+      return await this.prisma.$transaction(async (tx) => {
+        await reassignReports(tx, id);
+        return tx.user.delete({ where: { id }, select: USER_SELECT });
       });
     } catch (error) {
       // Users referenced by tickets, safeguards, etc. are deactivated instead.
@@ -272,14 +289,21 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2003'
       ) {
-        return this.prisma.user.update({
-          where: { id },
-          data: { isActive: false },
-          select: USER_SELECT,
+        return this.deactivate(id, {
+          isActive: false,
+          tokenVersion: { increment: 1 },
         });
       }
       handleDatabaseErrors(error, 'User');
     }
+  }
+
+  /** Deactivates the user; their team moves up to their own manager. */
+  private deactivate(id: string, data: Prisma.UserUpdateInput) {
+    return this.prisma.$transaction(async (tx) => {
+      await reassignReports(tx, id);
+      return tx.user.update({ where: { id }, data, select: USER_SELECT });
+    });
   }
 
   // ── Authorization helpers ────────────────────────────────────────────

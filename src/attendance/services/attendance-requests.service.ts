@@ -10,6 +10,7 @@ import {
   AttendanceRequest,
   AttendanceRequestStatus,
   AttendanceRequestType,
+  AttendanceReviewerRole,
   Prisma,
 } from '@prisma/client';
 import { isUUID } from 'class-validator';
@@ -35,6 +36,7 @@ import {
 } from '../attendance.constants';
 import {
   ApproveAttendanceRequestDto,
+  AttendanceRequestScope,
   CreateAttendanceRequestDto,
   FindAttendanceRequestsDto,
   FindMyAttendanceRequestsDto,
@@ -50,7 +52,7 @@ import { AttendancePunchService } from './attendance-punch.service';
 const REF = { select: { id: true, name: true } } as const;
 
 const REQUEST_INCLUDE = {
-  user: REF,
+  user: { select: { id: true, name: true, manager: REF } },
   branch: REF,
   reviewedBy: REF,
   targetRecord: { select: { id: true, type: true, recordedAt: true } },
@@ -77,14 +79,41 @@ export function ownsRequestAttachment(userId: string, publicId: string) {
   );
 }
 
+/**
+ * In what role the actor may review a request: direct manager of the requester
+ * (no permission or branch needed), HR (attendance:approve in the branch) or
+ * null. Nobody reviews their own.
+ */
+export function reviewerRole(
+  actor: RequestUser,
+  request: { userId: string; branchId: string; managerId?: string | null },
+): AttendanceReviewerRole | null {
+  if (request.userId === actor.id) return null;
+  if (request.managerId === actor.id) return AttendanceReviewerRole.MANAGER;
+  const isHr =
+    canApprove(actor) &&
+    (actor.branches.length === 0 ||
+      actor.branches.some((b) => b.id === request.branchId));
+  return isHr ? AttendanceReviewerRole.HR : null;
+}
+
+const canApprove = (actor: RequestUser) =>
+  actor.role.permissions.includes('attendance:approve');
+
 /** Date-only fields as `YYYY-MM-DD`; the attachment id is never exposed. */
-export function toAttendanceRequestResponse(r: RequestWithRelations) {
+export function toAttendanceRequestResponse(
+  r: RequestWithRelations,
+  actor: RequestUser,
+) {
   const { attachmentPublicId, ...rest } = r;
   return {
     ...rest,
     dateFrom: dateToDateOnly(r.dateFrom),
     dateTo: dateToDateOnly(r.dateTo),
     hasAttachment: !!attachmentPublicId,
+    canReview:
+      r.status === AttendanceRequestStatus.PENDING &&
+      reviewerRole(actor, { ...r, managerId: r.user.manager?.id }) !== null,
   };
 }
 
@@ -96,7 +125,8 @@ interface ResolvedDates {
 
 /**
  * Self-service requests (corrections, justifications, leaves) and their review
- * by users with attendance:approve in the request's branch.
+ * by the requester's direct manager or by users with attendance:approve in the
+ * request's branch. The manager is the current one, not the one at filing time.
  */
 @Injectable()
 export class AttendanceRequestsService {
@@ -162,47 +192,78 @@ export class AttendanceRequestsService {
         },
         include: REQUEST_INCLUDE,
       });
-      return toAttendanceRequestResponse(created);
+      return toAttendanceRequestResponse(created, user);
     } catch (error) {
       handleDatabaseErrors(error, 'AttendanceRequest');
     }
   }
 
   async findMine(dto: FindMyAttendanceRequestsDto, user: RequestUser) {
-    return this.list(dto, { userId: user.id });
+    return this.list(dto, { userId: user.id }, user);
   }
 
   async findAll(dto: FindAttendanceRequestsDto, actor: RequestUser) {
-    return this.list(dto, {
-      ...userBranchFilter(actor, dto.branchId),
-      ...(dto.userId && { userId: dto.userId }),
-    });
+    const scope =
+      dto.scope ??
+      (canApprove(actor)
+        ? AttendanceRequestScope.BRANCH
+        : AttendanceRequestScope.TEAM);
+    if (scope === AttendanceRequestScope.BRANCH && !canApprove(actor)) {
+      throw new ForbiddenException(
+        'No tienes permiso para ver las solicitudes de la sucursal',
+      );
+    }
+    return this.list(
+      dto,
+      {
+        ...(scope === AttendanceRequestScope.TEAM
+          ? { user: { managerId: actor.id } }
+          : userBranchFilter(actor, dto.branchId)),
+        ...(dto.userId && { userId: dto.userId }),
+      },
+      actor,
+    );
   }
 
   /** Pending requests the actor can review (own ones excluded). */
   async pendingCount(dto: PendingRequestsQueryDto, actor: RequestUser) {
+    const status = AttendanceRequestStatus.PENDING;
+    const team: Prisma.AttendanceRequestWhereInput = {
+      user: { managerId: actor.id },
+    };
+    const teamCount = await this.prisma.attendanceRequest.count({
+      where: { ...team, status },
+    });
+    if (!canApprove(actor)) return { count: teamCount, teamCount };
+
     const count = await this.prisma.attendanceRequest.count({
       where: {
-        ...userBranchFilter(actor, dto.branchId),
-        status: AttendanceRequestStatus.PENDING,
+        status,
         userId: { not: actor.id },
+        OR: [team, userBranchFilter(actor, dto.branchId)],
       },
     });
-    return { count };
+    return { count, teamCount };
   }
 
-  /** Owner, or a reviewer of the request's branch; anyone else gets 404. */
+  /** Owner, direct manager or HR of the branch; anyone else gets 404. */
   async getAttachmentUrl(id: string, actor: RequestUser) {
     const request = await this.prisma.attendanceRequest.findUnique({
       where: { id },
-      select: { userId: true, branchId: true, attachmentPublicId: true },
+      select: {
+        userId: true,
+        branchId: true,
+        attachmentPublicId: true,
+        user: { select: { managerId: true } },
+      },
     });
     const isOwner = request?.userId === actor.id;
     const isReviewer =
       !!request &&
-      actor.role.permissions.includes('attendance:approve') &&
-      (actor.branches.length === 0 ||
-        actor.branches.some((b) => b.id === request.branchId));
+      reviewerRole(actor, {
+        ...request,
+        managerId: request.user.managerId,
+      }) !== null;
     if (!request || (!isOwner && !isReviewer)) {
       throw new NotFoundException('Solicitud no encontrada');
     }
@@ -232,7 +293,7 @@ export class AttendanceRequestsService {
         'Solo se pueden cancelar solicitudes pendientes',
       );
     }
-    return this.findOne(id);
+    return this.findOne(id, user);
   }
 
   async approve(
@@ -240,7 +301,7 @@ export class AttendanceRequestsService {
     dto: ApproveAttendanceRequestDto,
     actor: RequestUser,
   ) {
-    const request = await this.findReviewable(id, actor);
+    const { request, role } = await this.findReviewable(id, actor);
     if (request.type === AttendanceRequestType.PUNCH_CORRECTION) {
       await this.punches.assertUserBelongsToBranch(
         request.userId,
@@ -256,6 +317,7 @@ export class AttendanceRequestsService {
           AttendanceRequestStatus.APPROVED,
           dto.comment,
           actor,
+          role,
         );
         if (request.type === AttendanceRequestType.PUNCH_CORRECTION) {
           await this.punches.applyCorrection(
@@ -276,7 +338,7 @@ export class AttendanceRequestsService {
     } catch (error) {
       handleDatabaseErrors(error, 'AttendanceRequest');
     }
-    return this.findOne(id);
+    return this.findOne(id, actor);
   }
 
   async reject(
@@ -284,16 +346,24 @@ export class AttendanceRequestsService {
     dto: RejectAttendanceRequestDto,
     actor: RequestUser,
   ) {
-    await this.findReviewable(id, actor);
+    const { role } = await this.findReviewable(id, actor);
     await this.prisma.$transaction((tx) =>
-      this.claim(tx, id, AttendanceRequestStatus.REJECTED, dto.comment, actor),
+      this.claim(
+        tx,
+        id,
+        AttendanceRequestStatus.REJECTED,
+        dto.comment,
+        actor,
+        role,
+      ),
     );
-    return this.findOne(id);
+    return this.findOne(id, actor);
   }
 
   private async list(
     dto: FindMyAttendanceRequestsDto,
     scope: Prisma.AttendanceRequestWhereInput,
+    actor: RequestUser,
   ) {
     const { skip, take, where, orderBy } = buildPaginatedQuery(dto, {
       searchFields: ['user.name'],
@@ -301,8 +371,8 @@ export class AttendanceRequestsService {
       allowedFields: SORTABLE_FIELDS,
     });
     const finalWhere: Prisma.AttendanceRequestWhereInput = {
-      ...where,
-      ...scope,
+      // AND: the search and the team scope both filter by `user`.
+      AND: [where as Prisma.AttendanceRequestWhereInput, scope],
       ...(dto.status && { status: dto.status }),
       ...(dto.type && { type: dto.type }),
     };
@@ -317,52 +387,72 @@ export class AttendanceRequestsService {
       this.prisma.attendanceRequest.count({ where: finalWhere }),
     ]);
     return paginatedResponse(
-      data.map(toAttendanceRequestResponse),
+      data.map((r) => toAttendanceRequestResponse(r, actor)),
       total,
       dto.page ?? 1,
       dto.limit ?? 10,
     );
   }
 
-  private async findOne(id: string) {
+  private async findOne(id: string, actor: RequestUser) {
     const request = await this.prisma.attendanceRequest.findUniqueOrThrow({
       where: { id },
       include: REQUEST_INCLUDE,
     });
-    return toAttendanceRequestResponse(request);
+    return toAttendanceRequestResponse(request, actor);
   }
 
-  /** 404 / 403 (foreign branch or own request) before any review. */
+  /** 404 / 403 (own request, or neither its manager nor HR) before any review. */
   private async findReviewable(
     id: string,
     actor: RequestUser,
-  ): Promise<AttendanceRequest> {
+  ): Promise<{ request: AttendanceRequest; role: AttendanceReviewerRole }> {
     const request = await this.prisma.attendanceRequest.findUnique({
       where: { id },
+      include: { user: { select: { managerId: true } } },
     });
     if (!request) throw new NotFoundException('Solicitud no encontrada');
-    assertBranchAccess(actor, request.branchId);
     if (request.userId === actor.id) {
       throw new ForbiddenException('No puedes revisar tus propias solicitudes');
+    }
+    const role = reviewerRole(actor, {
+      ...request,
+      managerId: request.user.managerId,
+    });
+    if (!role) {
+      throw new ForbiddenException(
+        'Solo el jefe directo o Recursos Humanos pueden revisar esta solicitud',
+      );
     }
     if (request.status !== AttendanceRequestStatus.PENDING) {
       throw new ConflictException('La solicitud ya fue revisada o cancelada');
     }
-    return request;
+    return { request, role };
   }
 
-  /** Moves PENDING → status only if nobody else reviewed it first. */
+  /**
+   * Moves PENDING → status only if nobody else reviewed it first and, for a
+   * manager, only if they still are the requester's manager.
+   */
   private async claim(
     tx: Prisma.TransactionClient,
     id: string,
     status: AttendanceRequestStatus,
     comment: string | undefined,
     actor: RequestUser,
+    role: AttendanceReviewerRole,
   ) {
     const { count } = await tx.attendanceRequest.updateMany({
-      where: { id, status: AttendanceRequestStatus.PENDING },
+      where: {
+        id,
+        status: AttendanceRequestStatus.PENDING,
+        ...(role === AttendanceReviewerRole.MANAGER && {
+          user: { managerId: actor.id },
+        }),
+      },
       data: {
         status,
+        reviewedAs: role,
         reviewedById: actor.id,
         reviewedAt: new Date(),
         reviewComment: comment?.trim() || null,

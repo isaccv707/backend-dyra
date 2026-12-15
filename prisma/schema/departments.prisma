@@ -1,0 +1,20 @@
+/// Department of a branch. Never deleted (people and history point to it):
+/// deactivate with `isActive`, only once it has no active members.
+model Department {
+  id       String  @id @default(uuid())
+  name     String
+  /// normalizeKey(name): unique per branch regardless of case and spacing.
+  nameKey  String  @map("name_key")
+  isActive Boolean @default(true) @map("is_active")
+
+  branchId String @map("branch_id")
+  branch   Branch @relation(fields: [branchId], references: [id])
+
+  members User[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([branchId, nameKey])
+  @@map("departments")
+}

@@ -9,6 +9,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import type { RequestUser } from './interfaces/request-user.interface';
 import {
   JwtPayload,
   PASSWORD_RESET_TOKEN_TYPE,
@@ -129,6 +130,14 @@ export class AuthService {
       access_token: this.jwtService.sign(payload),
       user: userWithoutPassword,
     };
+  }
+
+  /** Session user plus how many active people report to them (0 = no team). */
+  async me(user: RequestUser) {
+    const directReportsCount = await this.prisma.user.count({
+      where: { managerId: user.id, isActive: true },
+    });
+    return { ...user, directReportsCount };
   }
 
   async forgotPassword({ email }: ForgotPasswordDto) {

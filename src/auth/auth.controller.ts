@@ -51,7 +51,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Obtener usuario autenticado',
     description:
-      'Devuelve la información del usuario asociado al token JWT enviado en la petición.',
+      'Devuelve la información del usuario asociado al token JWT enviado en la petición, con `directReportsCount` (subordinados directos activos).',
   })
   @ApiResponse({
     status: 200,
@@ -61,7 +61,7 @@ export class AuthController {
   @ApiBearerAuth()
   @Get('me')
   me(@CurrentUser() user: RequestUser) {
-    return user;
+    return this.authService.me(user);
   }
 
   @ApiOperation({

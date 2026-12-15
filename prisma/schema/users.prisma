@@ -16,7 +16,21 @@ model User {
   roleId String
   role   Role   @relation(fields: [roleId], references: [id])
 
-  branches          Branch[]
+  branches Branch[]
+
+  position        String?
+  /// Home branch: one of `branches` (any for a global user). The department
+  /// always belongs to it.
+  primaryBranchId String?     @map("primary_branch_id")
+  primaryBranch   Branch?     @relation("UserPrimaryBranch", fields: [primaryBranchId], references: [id], onDelete: SetNull)
+  departmentId    String?     @map("department_id")
+  department      Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  /// Direct manager (may be of another branch): reviews this user's requests.
+  /// Never forms a cycle (OrgChartService).
+  managerId       String?     @map("manager_id")
+  manager         User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  directReports   User[]      @relation("UserManager")
+
   createdSafeguards Safeguard[] @relation("SafeguardCreatedBy")
   signedSafeguards  Safeguard[] @relation("SafeguardSignedBy")
 
@@ -48,6 +62,10 @@ model User {
   holidaysCreated            Holiday[]           @relation("HolidayCreatedBy")
   attendanceRequests         AttendanceRequest[] @relation("AttendanceRequestUser")
   attendanceRequestsReviewed AttendanceRequest[] @relation("AttendanceRequestReviewedBy")
+
+  @@index([managerId])
+  @@index([departmentId])
+  @@index([primaryBranchId])
 }
 
 model PasswordResetToken {

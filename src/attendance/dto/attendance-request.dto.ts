@@ -94,7 +94,25 @@ export class FindMyAttendanceRequestsDto extends PaginatedQueryDto {
   type?: AttendanceRequestType;
 }
 
+export enum AttendanceRequestScope {
+  TEAM = 'TEAM',
+  BRANCH = 'BRANCH',
+}
+
 export class FindAttendanceRequestsDto extends FindMyAttendanceRequestsDto {
+  /**
+   * TEAM: subordinados directos (ignora `branchId`). BRANCH: sucursales del
+   * usuario, exige attendance:approve. Por defecto BRANCH con ese permiso y
+   * TEAM sin él.
+   */
+  @ApiPropertyOptional({
+    enum: AttendanceRequestScope,
+    enumName: 'AttendanceRequestScope',
+  })
+  @IsOptional()
+  @IsEnum(AttendanceRequestScope)
+  scope?: AttendanceRequestScope;
+
   @IsOptional()
   @IsUUID()
   branchId?: string;

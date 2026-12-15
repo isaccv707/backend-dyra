@@ -8,7 +8,10 @@ import { Test } from '@nestjs/testing';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
-import { CreateAttendanceRequestDto } from '../dto/attendance-request.dto';
+import {
+  AttendanceRequestScope,
+  CreateAttendanceRequestDto,
+} from '../dto/attendance-request.dto';
 import { toLocalDate } from '../utils/work-sessions.util';
 import { AttendancePunchService } from './attendance-punch.service';
 import {
@@ -67,8 +70,17 @@ const pendingRequest = (overrides: Record<string, unknown> = {}) => ({
   targetRecordId: null,
   reason: 'Cita médica',
   attachmentPublicId: null,
+  user: { id: user.id, name: user.name, managerId: 'boss-1', manager: null },
   ...overrides,
 });
+
+/** Direct manager: another branch and no attendance:approve. */
+const manager = {
+  ...user,
+  id: 'boss-1',
+  name: 'Jefe',
+  branches: [{ id: OTHER_BRANCH_ID, name: 'Norte' }],
+} as RequestUser;
 
 describe('AttendanceRequestsService', () => {
   let service: AttendanceRequestsService;
@@ -85,6 +97,7 @@ describe('AttendanceRequestsService', () => {
       count: jest.Mock;
       create: jest.Mock;
       findFirst: jest.Mock;
+      findMany: jest.Mock;
       findUnique: jest.Mock;
       findUniqueOrThrow: jest.Mock;
       updateMany: jest.Mock;
@@ -93,7 +106,10 @@ describe('AttendanceRequestsService', () => {
 
   beforeEach(async () => {
     prisma = {
-      $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+      $transaction: jest.fn(
+        (arg: Promise<unknown>[] | ((tx: unknown) => unknown)) =>
+          typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
+      ),
       branch: { findUnique: jest.fn().mockResolvedValue({ isActive: true }) },
       attendanceRecord: { findUnique: jest.fn() },
       attendanceRequest: {
@@ -103,6 +119,7 @@ describe('AttendanceRequestsService', () => {
           ...args.data,
         })),
         findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn(),
         findUniqueOrThrow: jest.fn().mockResolvedValue(pendingRequest()),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -250,6 +267,7 @@ describe('AttendanceRequestsService', () => {
           where: { id: REQUEST_ID, status: 'PENDING' },
           data: expect.objectContaining({
             status: 'APPROVED',
+            reviewedAs: 'HR',
             reviewedById: supervisor.id,
           }),
         }),
@@ -280,6 +298,58 @@ describe('AttendanceRequestsService', () => {
       expect(prisma.attendanceRequest.updateMany).not.toHaveBeenCalled();
     });
 
+    it('lets the direct manager review without permission or branch', async () => {
+      prisma.attendanceRequest.findUnique.mockResolvedValue(pendingRequest());
+      await service.approve(REQUEST_ID, {}, manager);
+      expect(prisma.attendanceRequest.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          // Re-checked when claiming: a new manager makes it a 409.
+          where: {
+            id: REQUEST_ID,
+            status: 'PENDING',
+            user: { managerId: manager.id },
+          },
+          data: expect.objectContaining({
+            reviewedAs: 'MANAGER',
+            reviewedById: manager.id,
+          }),
+        }),
+      );
+    });
+
+    it.each([
+      ["the manager's manager", 'boss-0'],
+      ['a coworker', 'user-2'],
+    ])('forbids %s without attendance:approve', async (_label, id) => {
+      prisma.attendanceRequest.findUnique.mockResolvedValue(pendingRequest());
+      const actor = { ...user, id };
+      await expect(
+        service.approve(REQUEST_ID, {}, actor),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.reject(REQUEST_ID, { comment: 'No' }, actor),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.attendanceRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('forbids somebody who is no longer the manager', async () => {
+      prisma.attendanceRequest.findUnique.mockResolvedValue(
+        pendingRequest({ user: { managerId: 'boss-2' } }),
+      );
+      await expect(
+        service.approve(REQUEST_ID, {}, manager),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('rejects with 409 when the manager changes meanwhile', async () => {
+      prisma.attendanceRequest.findUnique.mockResolvedValue(pendingRequest());
+      prisma.attendanceRequest.updateMany.mockResolvedValue({ count: 0 });
+      await expect(
+        service.approve(REQUEST_ID, {}, manager),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(punches.applyCorrection).not.toHaveBeenCalled();
+    });
+
     it('rejects a request somebody already reviewed', async () => {
       prisma.attendanceRequest.findUnique.mockResolvedValue(pendingRequest());
       prisma.attendanceRequest.updateMany.mockResolvedValue({ count: 0 });
@@ -306,16 +376,68 @@ describe('AttendanceRequestsService', () => {
     });
   });
 
+  describe('inbox', () => {
+    const where = () =>
+      (
+        prisma.attendanceRequest.findMany.mock.calls[0] as [
+          { where: { AND: unknown[] } },
+        ]
+      )[0].where;
+
+    it('defaults to the team and keeps the search', async () => {
+      await service.findAll({ search: 'ana' }, manager);
+      expect(where().AND).toHaveLength(2);
+      expect(where().AND[1]).toEqual({ user: { managerId: manager.id } });
+      expect(JSON.stringify(where().AND[0])).toContain('ana');
+    });
+
+    it('needs attendance:approve for the branch inbox', async () => {
+      await expect(
+        service.findAll({ scope: AttendanceRequestScope.BRANCH }, manager),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.attendanceRequest.findMany).not.toHaveBeenCalled();
+
+      await service.findAll({ branchId: BRANCH_ID }, supervisor);
+      expect(where().AND[1]).toEqual({ branchId: BRANCH_ID });
+    });
+
+    it('marks what the actor can review', async () => {
+      const row = (id: string, managerId: string, status = 'PENDING') =>
+        pendingRequest({
+          id,
+          status,
+          user: { id: 'user-1', name: 'x', manager: { id: managerId } },
+        });
+      prisma.attendanceRequest.findMany.mockResolvedValue([
+        row('a', manager.id),
+        row('b', 'other'),
+        row('c', manager.id, 'APPROVED'),
+      ]);
+      const { data } = await service.findAll({}, manager);
+      expect(data.map((r) => r.canReview)).toEqual([true, false, false]);
+    });
+
+    it('counts only the team without attendance:approve', async () => {
+      prisma.attendanceRequest.count.mockResolvedValue(2);
+      await expect(
+        service.pendingCount({ branchId: BRANCH_ID }, manager),
+      ).resolves.toEqual({ count: 2, teamCount: 2 });
+      expect(prisma.attendanceRequest.count).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('attachment', () => {
     it('serves the owner and a reviewer of the branch, 404 to anyone else', async () => {
       prisma.attendanceRequest.findUnique.mockResolvedValue({
         userId: user.id,
         branchId: BRANCH_ID,
         attachmentPublicId: ATTACHMENT,
+        user: { managerId: manager.id },
       });
       await service.getAttachmentUrl(REQUEST_ID, user);
       await service.getAttachmentUrl(REQUEST_ID, supervisor);
-      expect(cloudinary.getSignedImageUrl).toHaveBeenCalledTimes(2);
+      await service.getAttachmentUrl(REQUEST_ID, manager);
+      expect(cloudinary.getSignedImageUrl).toHaveBeenCalledTimes(3);
 
       await expect(
         service.getAttachmentUrl(REQUEST_ID, foreignSupervisor),

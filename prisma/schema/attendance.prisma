@@ -281,8 +281,15 @@ enum AttendanceRequestStatus {
   CANCELLED
 }
 
-/// Self-service request of a user, reviewed by someone with attendance:approve
-/// in its branch (never the requester).
+/// How the reviewer was entitled to decide: direct manager of the requester, or
+/// attendance:approve in the branch (HR).
+enum AttendanceReviewerRole {
+  MANAGER
+  HR
+}
+
+/// Self-service request of a user, reviewed by their direct manager or by someone
+/// with attendance:approve in its branch (never the requester).
 model AttendanceRequest {
   id     String                  @id @default(uuid())
   type   AttendanceRequestType
@@ -313,6 +320,8 @@ model AttendanceRequest {
   reviewedBy    User?     @relation("AttendanceRequestReviewedBy", fields: [reviewedById], references: [id])
   reviewedAt    DateTime? @map("reviewed_at")
   reviewComment String?   @map("review_comment") @db.Text
+  /// null on requests reviewed before the org chart existed.
+  reviewedAs    AttendanceReviewerRole? @map("reviewed_as")
 
   /// Punches created or moved by approving this request.
   records AttendanceRecord[] @relation("AttendanceRecordRequest")
