@@ -30,6 +30,7 @@ model User {
   managerId       String?     @map("manager_id")
   manager         User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
   directReports   User[]      @relation("UserManager")
+  employees       Employee[]
 
   createdSafeguards Safeguard[] @relation("SafeguardCreatedBy")
   signedSafeguards  Safeguard[] @relation("SafeguardSignedBy")

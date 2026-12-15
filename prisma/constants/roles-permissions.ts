@@ -335,4 +335,11 @@ export const ROLES = [
       'crear tickets, ver todos los tickets de sus sucursales, cambiar estado/prioridad, asignar tickets y unirse a la sala de tiempo real de TI',
     permissions: [...USUARIO_PERMISSIONS, 'tickets:update'],
   },
+  {
+    // Staff without office tasks: Usuario can read almost the whole panel.
+    name: 'Colaborador',
+    description:
+      'Acceso mínimo: checar asistencia, hacer solicitudes y levantar tickets de soporte de TI',
+    permissions: ['attendance:check', 'tickets:create'],
+  },
 ];

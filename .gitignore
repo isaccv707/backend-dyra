@@ -47,3 +47,6 @@ pids
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 /generated/prisma
+
+# Employee merge files (personal data)
+*.csv
