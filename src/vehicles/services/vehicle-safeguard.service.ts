@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { VehicleSafeguardsService } from 'src/vehicle-safeguards/vehicle-safeguards.service';
 import { VehicleSafeguardAssignmentFields } from '../types/vehicle.types';
 
-/** Regenerates an employee's vehicle safeguard when they get a vehicle. */
+/** Regenerates a user's vehicle safeguard when they get a vehicle. */
 @Injectable()
 export class VehicleSafeguardService {
   constructor(
@@ -12,20 +12,16 @@ export class VehicleSafeguardService {
 
   async triggerVehicleSafeguardForAssignment(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     createdByUserId: string,
     fields: VehicleSafeguardAssignmentFields,
   ) {
-    await this.vehicleSafeguardsService.createFromEmployeeVehicle(
-      tx,
-      employeeId,
-      {
-        usageType: fields.usageType,
-        startDate: fields.startDate ? new Date(fields.startDate) : undefined,
-        endDate: fields.endDate ? new Date(fields.endDate) : undefined,
-        createdByUserId,
-        inspectionItems: fields.inspectionItems,
-      },
-    );
+    await this.vehicleSafeguardsService.createFromUserVehicle(tx, userId, {
+      usageType: fields.usageType,
+      startDate: fields.startDate ? new Date(fields.startDate) : undefined,
+      endDate: fields.endDate ? new Date(fields.endDate) : undefined,
+      createdByUserId,
+      inspectionItems: fields.inspectionItems,
+    });
   }
 }

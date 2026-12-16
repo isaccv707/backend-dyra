@@ -16,7 +16,9 @@ import {
   paginatedResponse,
 } from '../common/utils/paginate.util';
 import type { RequestUser } from '../auth/interfaces/request-user.interface';
+import { OrgChartService } from '../org-chart/org-chart.service';
 import { reassignReports } from '../org-chart/utils/org-hierarchy.util';
+import { findEquipmentHolders } from './utils/equipment-holder.util';
 
 const USER_SELECT = {
   id: true,
@@ -39,6 +41,8 @@ const USER_SELECT = {
   primaryBranchId: true,
   department: { select: { id: true, name: true } },
   manager: { select: { id: true, name: true } },
+  hasSignedResponsibility: true,
+  hasSignedVehicleResponsibility: true,
 } satisfies Prisma.UserSelect;
 
 const ADMIN_ROLE_NAME = 'Administrador';
@@ -51,11 +55,17 @@ const USER_ALLOWED_FIELDS = [
   'createdAt',
   'updatedAt',
   'role.name',
+  'position',
+  'department.name',
+  'manager.name',
 ];
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly orgChart: OrgChartService,
+  ) {}
 
   /**
    * `actor` is the authenticated admin. It is optional only for internal
@@ -63,7 +73,7 @@ export class UsersService {
    * their own authorization before calling this.
    */
   async create(
-    createUserDto: CreateUserDto,
+    createUserDto: Omit<CreateUserDto, 'organization'>,
     db: Prisma.TransactionClient = this.prisma,
     actor?: RequestUser,
   ) {
@@ -110,6 +120,29 @@ export class UsersService {
     }
   }
 
+  /** Account plus its place in the org chart, both or none. */
+  async createWithPlace(dto: CreateUserDto, actor: RequestUser) {
+    const { organization, ...account } = dto;
+    const hasPlace = Object.values(organization ?? {}).some((v) => v != null);
+    if (!organization || !hasPlace) {
+      return this.create(account, undefined, actor);
+    }
+    // Choosing a manager is choosing who reviews the requests.
+    if (!actor.role.permissions.includes('org-chart:update')) {
+      throw new ForbiddenException(
+        'No tienes permiso para asignar departamento, puesto o jefe directo',
+      );
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const created = await this.create(account, tx, actor);
+      await this.orgChart.placeIn(tx, [created!.id], organization, actor);
+      return tx.user.findUniqueOrThrow({
+        where: { id: created!.id },
+        select: USER_SELECT,
+      });
+    });
+  }
+
   async findAll(actor?: RequestUser) {
     return this.prisma.user.findMany({
       where: this.visibleUsersFilter(actor),
@@ -119,7 +152,7 @@ export class UsersService {
 
   async findAllPaginated(dto: PaginatedQueryDto, actor?: RequestUser) {
     const { skip, take, where, orderBy } = buildPaginatedQuery(dto, {
-      searchFields: ['name', 'email'],
+      searchFields: ['name', 'email', 'position'],
       defaultSort: { createdAt: 'desc' },
       allowedFields: USER_ALLOWED_FIELDS,
     });
@@ -253,7 +286,11 @@ export class UsersService {
           branches: { set: branchIds.map((id) => ({ id })) },
         }),
       };
-      if (userData.isActive === false) return await this.deactivate(id, data);
+      if (userData.isActive === false) {
+        return await this.prisma.$transaction((tx) =>
+          this.deactivate(tx, id, data),
+        );
+      }
       return await this.prisma.user.update({
         where: { id },
         data,
@@ -280,6 +317,7 @@ export class UsersService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.assertHoldsNothing(tx, id);
         await reassignReports(tx, id);
         return tx.user.delete({ where: { id }, select: USER_SELECT });
       });
@@ -289,21 +327,50 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2003'
       ) {
-        return this.deactivate(id, {
-          isActive: false,
-          tokenVersion: { increment: 1 },
-        });
+        return this.prisma.$transaction((tx) =>
+          this.deactivate(tx, id, {
+            isActive: false,
+            tokenVersion: { increment: 1 },
+          }),
+        );
       }
       handleDatabaseErrors(error, 'User');
     }
   }
 
+  /** Same rules as editing: never the root user nor oneself. */
+  async assertCanOffboard(id: string, actor: RequestUser) {
+    const user = await this.findOne(id, actor);
+    if (this.isRootUser(user.email)) {
+      throw new ForbiddenException(
+        'El usuario raíz del sistema no puede darse de baja',
+      );
+    }
+    if (id === actor.id) {
+      throw new ForbiddenException('No puedes darte de baja a ti mismo');
+    }
+    await this.assertCanManage(actor, user);
+    return user;
+  }
+
   /** Deactivates the user; their team moves up to their own manager. */
-  private deactivate(id: string, data: Prisma.UserUpdateInput) {
-    return this.prisma.$transaction(async (tx) => {
-      await reassignReports(tx, id);
-      return tx.user.update({ where: { id }, data, select: USER_SELECT });
-    });
+  async deactivate(
+    tx: Prisma.TransactionClient,
+    id: string,
+    data: Prisma.UserUpdateInput,
+  ) {
+    await this.assertHoldsNothing(tx, id);
+    await reassignReports(tx, id);
+    return tx.user.update({ where: { id }, data, select: USER_SELECT });
+  }
+
+  /** Equipment must be released on purpose (offboard), never silently. */
+  private async assertHoldsNothing(tx: Prisma.TransactionClient, id: string) {
+    if ((await findEquipmentHolders(tx, [id])).length) {
+      throw new ConflictException(
+        'El usuario tiene equipo, vehículo o resguardo vigente; usa "Dar de baja" para liberarlos',
+      );
+    }
   }
 
   // ── Authorization helpers ────────────────────────────────────────────

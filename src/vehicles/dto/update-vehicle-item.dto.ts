@@ -4,7 +4,7 @@ import { CreateVehicleItemDto } from './create-vehicle-item.dto';
 export class UpdateVehicleItemDto extends PartialType(
   OmitType(CreateVehicleItemDto, [
     'currentBranchId',
-    'employeeId',
+    'userId',
     'locationId',
   ] as const),
 ) {}

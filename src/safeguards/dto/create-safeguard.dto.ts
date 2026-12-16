@@ -12,7 +12,7 @@ import { SafeguardUsageType } from '@prisma/client';
 export class CreateSafeguardDto {
   @IsString()
   @IsUUID()
-  employeeId: string;
+  userId: string;
 
   @IsOptional()
   @IsEnum(SafeguardUsageType)

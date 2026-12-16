@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { HOLDER_REF } from 'src/users/utils/equipment-holder.util';
 
 export const VEHICLE_ALLOWED_FIELDS = [
   'internalCode',
@@ -11,7 +12,7 @@ export const VEHICLE_TRANSFER_ALLOWED_FIELDS = ['status', 'createdAt'];
 
 export const VEHICLE_INCLUDE = {
   catalog: true,
-  employee: true,
+  user: HOLDER_REF,
   location: true,
   currentBranch: { select: { id: true, name: true } },
 } satisfies Prisma.VehicleItemInclude;

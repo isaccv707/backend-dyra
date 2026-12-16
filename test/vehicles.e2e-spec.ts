@@ -8,9 +8,9 @@ import { AppModule } from 'src/app.module';
 import { configureApp } from 'src/app.setup';
 import { MailService } from 'src/mail/mail.service';
 import { MailQueueService } from 'src/mail/mail-queue.service';
-import { VehiclesService } from 'src/vehicles/vehicles.service';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import { ensureE2eBaseData } from './support/e2e-seed';
+import { createStaff, deleteStaff } from './support/e2e-staff';
 
 /**
  * Vehicles and vehicle transfers end to end against a real database. Creates
@@ -126,13 +126,11 @@ describe('Vehículos y traspasos (e2e)', () => {
 
     const employee = async (name: string, branchId: string, isActive = true) =>
       (
-        await prisma.employee.create({
-          data: {
-            name: `${name} ${tag}`,
-            department: 'TI',
-            branchId,
-            isActive,
-          },
+        await createStaff(prisma, {
+          name: `${name} ${tag}`,
+          department: 'TI',
+          branchId,
+          isActive,
         })
       ).id;
     ids.employee = await employee('Ana', ids.branchA);
@@ -197,7 +195,7 @@ describe('Vehículos y traspasos (e2e)', () => {
     await prisma.vehicleCatalog.deleteMany({
       where: { name: { endsWith: tag } },
     });
-    await prisma.employee.deleteMany({ where: { branchId: { in: branches } } });
+    await deleteStaff(prisma, branches);
     await prisma.location.deleteMany({ where: { branchId: { in: branches } } });
     await prisma.user.deleteMany({ where: { id: { in: ids.userIds } } });
     await prisma.branch.deleteMany({ where: { id: { in: branches } } });
@@ -219,7 +217,7 @@ describe('Vehículos y traspasos (e2e)', () => {
       400,
       'post',
       '/vehicles',
-      vehicle('X1', { employeeId: ids.employee, locationId: ids.location }),
+      vehicle('X1', { userId: ids.employee, locationId: ids.location }),
     );
     await step(
       'catálogo inexistente',
@@ -233,14 +231,14 @@ describe('Vehículos y traspasos (e2e)', () => {
       400,
       'post',
       '/vehicles',
-      vehicle('X3', { employeeId: ids.foreignEmployee, usageType }),
+      vehicle('X3', { userId: ids.foreignEmployee, usageType }),
     );
     await step(
       'empleado de baja',
       400,
       'post',
       '/vehicles',
-      vehicle('X4', { employeeId: ids.inactiveEmployee, usageType }),
+      vehicle('X4', { userId: ids.inactiveEmployee, usageType }),
     );
     await step(
       'ubicación inexistente',
@@ -254,7 +252,7 @@ describe('Vehículos y traspasos (e2e)', () => {
       400,
       'post',
       '/vehicles',
-      vehicle('X6', { employeeId: ids.employee }),
+      vehicle('X6', { userId: ids.employee }),
     );
 
     const car = await step(
@@ -270,14 +268,14 @@ describe('Vehículos y traspasos (e2e)', () => {
       201,
       'post',
       '/vehicles',
-      vehicle('V2', { employeeId: ids.employee2, usageType }),
+      vehicle('V2', { userId: ids.employee2, usageType }),
     );
     await step(
       'segundo vehículo mismo empleado',
       400,
       'post',
       `/vehicles/${car.id}/assign`,
-      { employeeId: ids.employee2 },
+      { userId: ids.employee2 },
     );
 
     await step('detalle', 200, 'get', `/vehicles/${car.id}`);
@@ -286,7 +284,7 @@ describe('Vehículos y traspasos (e2e)', () => {
       'lista filtrada',
       200,
       'get',
-      `/vehicles?branchId=${ids.branchA}&employeeId=${ids.employee2}`,
+      `/vehicles?branchId=${ids.branchA}&userId=${ids.employee2}`,
     );
     await step(
       'lista sin acceso',
@@ -324,11 +322,11 @@ describe('Vehículos y traspasos (e2e)', () => {
       {},
     );
     await step('asignar a ambos', 400, 'post', `/vehicles/${car.id}/assign`, {
-      employeeId: ids.employee,
+      userId: ids.employee,
       locationId: ids.location,
     });
     await step('asignar empleado', 201, 'post', `/vehicles/${car.id}/assign`, {
-      employeeId: ids.employee,
+      userId: ids.employee,
       usageType,
     });
     await step('asignar ocupado', 400, 'post', `/vehicles/${car.id}/assign`, {
@@ -341,7 +339,7 @@ describe('Vehículos y traspasos (e2e)', () => {
       201,
       'post',
       `/vehicles/${car.id}/assign`,
-      { employeeId: ids.employee },
+      { userId: ids.employee },
     );
     await step('liberar otra vez', 201, 'post', `/vehicles/${car.id}/unassign`);
     await step('asignar ubicación', 201, 'post', `/vehicles/${car.id}/assign`, {
@@ -385,12 +383,7 @@ describe('Vehículos y traspasos (e2e)', () => {
       `/vehicles/${ids.branchA}/movement-history`,
     );
 
-    // releaseAllForEmployee is what EmployeesService calls on an employee's exit.
-    await prisma.$transaction((tx) =>
-      app
-        .get(VehiclesService)
-        .releaseAllForEmployee(tx, ids.employee2, 'Salida'),
-    );
+    await step('dar de baja', 200, 'post', `/users/${ids.employee2}/offboard`);
     const released = await step(
       'liberado por salida',
       200,

@@ -15,7 +15,7 @@ import { VehicleSafeguardInspectionItemDto } from './vehicle-safeguard-inspectio
 export class CreateVehicleSafeguardDto {
   @IsString()
   @IsUUID()
-  employeeId: string;
+  userId: string;
 
   @IsOptional()
   @IsEnum(SafeguardUsageType)

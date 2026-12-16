@@ -26,14 +26,14 @@ export class VehicleAssignmentService {
     const vehicle = await this.validation.getVehicleOrThrow(vehicleId);
     assertBranchAccess(user, vehicle.currentBranchId);
 
-    if (dto.employeeId && dto.locationId) {
+    if (dto.userId && dto.locationId) {
       throw new BadRequestException(
-        'Un vehículo no puede asignarse simultáneamente a un empleado y a una ubicación',
+        'Un vehículo no puede asignarse simultáneamente a un usuario y a una ubicación',
       );
     }
-    if (!dto.employeeId && !dto.locationId) {
+    if (!dto.userId && !dto.locationId) {
       throw new BadRequestException(
-        'Debe indicar employeeId o locationId; use el endpoint de unassign para liberar el vehículo',
+        'Debe indicar userId o locationId; use el endpoint de unassign para liberar el vehículo',
       );
     }
     if (vehicle.status !== DeviceStatus.AVAILABLE) {
@@ -42,9 +42,9 @@ export class VehicleAssignmentService {
       );
     }
 
-    if (dto.employeeId) {
-      await this.validation.assertEmployeeInBranch(
-        dto.employeeId,
+    if (dto.userId) {
+      await this.validation.assertUserInBranch(
+        dto.userId,
         vehicle.currentBranchId,
       );
     } else if (dto.locationId) {
@@ -56,10 +56,10 @@ export class VehicleAssignmentService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        if (dto.employeeId) {
-          await this.validation.assertEmployeeHasNoActiveVehicle(
+        if (dto.userId) {
+          await this.validation.assertUserHasNoActiveVehicle(
             tx,
-            dto.employeeId,
+            dto.userId,
             vehicleId,
           );
         }
@@ -67,7 +67,7 @@ export class VehicleAssignmentService {
         const updated = await tx.vehicleItem.update({
           where: { id: vehicleId },
           data: {
-            employeeId: dto.employeeId ?? null,
+            userId: dto.userId ?? null,
             locationId: dto.locationId ?? null,
             status: DeviceStatus.ASSIGNED,
           },
@@ -78,16 +78,16 @@ export class VehicleAssignmentService {
           data: {
             vehicleId,
             type: 'ASSIGNMENT',
-            details: dto.employeeId
-              ? `Asignado al empleado ${updated.employee!.name}`
+            details: dto.userId
+              ? `Asignado al usuario ${updated.user!.name}`
               : `Asignado a la ubicación ${updated.location!.name}`,
           },
         });
 
-        if (dto.employeeId) {
+        if (dto.userId) {
           await this.safeguards.triggerVehicleSafeguardForAssignment(
             tx,
-            dto.employeeId,
+            dto.userId,
             user.id,
             dto,
           );
@@ -104,7 +104,7 @@ export class VehicleAssignmentService {
     const vehicle = await this.validation.getVehicleOrThrow(vehicleId);
     assertBranchAccess(user, vehicle.currentBranchId);
 
-    if (!vehicle.employeeId && !vehicle.locationId) {
+    if (!vehicle.userId && !vehicle.locationId) {
       throw new BadRequestException('El vehículo ya está libre');
     }
 
@@ -113,7 +113,7 @@ export class VehicleAssignmentService {
         const updated = await tx.vehicleItem.update({
           where: { id: vehicleId },
           data: {
-            employeeId: null,
+            userId: null,
             locationId: null,
             status: DeviceStatus.AVAILABLE,
           },
@@ -148,7 +148,7 @@ export class VehicleAssignmentService {
         const updated = await tx.vehicleItem.update({
           where: { id: vehicleId },
           data: {
-            employeeId: null,
+            userId: null,
             locationId: null,
             status: DeviceStatus.RETIRED_DISPOSED,
             ...(dto.notes && { notes: dto.notes }),
@@ -171,18 +171,18 @@ export class VehicleAssignmentService {
     }
   }
 
-  async releaseAllForEmployee(
+  async releaseAllForUser(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     reason: string,
   ) {
-    const vehicles = await tx.vehicleItem.findMany({ where: { employeeId } });
+    const vehicles = await tx.vehicleItem.findMany({ where: { userId } });
 
     for (const vehicle of vehicles) {
       await tx.vehicleItem.update({
         where: { id: vehicle.id },
         data: {
-          employeeId: null,
+          userId: null,
           locationId: null,
           status: DeviceStatus.AVAILABLE,
         },

@@ -30,6 +30,10 @@ export class PrismaService
           legacyTechnique: true,
         },
         ticketForm: { encryptedSecret: true },
+        deviceItem: { legacyEmployeeId: true },
+        vehicleItem: { legacyEmployeeId: true },
+        safeguard: { legacyEmployeeId: true },
+        vehicleSafeguard: { legacyEmployeeId: true },
       },
     });
   }
