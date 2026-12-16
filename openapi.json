@@ -5659,7 +5659,7 @@
     },
     "/api/auth/me": {
       "get": {
-        "description": "Devuelve la información del usuario asociado al token JWT enviado en la petición.",
+        "description": "Devuelve la información del usuario asociado al token JWT enviado en la petición, con `directReportsCount` (subordinados directos activos).",
         "operationId": "AuthController_me",
         "parameters": [],
         "responses": {
@@ -6304,6 +6304,334 @@
         "summary": "Eliminar permiso",
         "tags": [
           "permissions"
+        ]
+      }
+    },
+    "/api/departments": {
+      "get": {
+        "description": "Departamentos de las sucursales del usuario.",
+        "operationId": "DepartmentsController_findAll",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeInactive",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DepartmentResponseDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Listar departamentos",
+        "tags": [
+          "departments"
+        ]
+      },
+      "post": {
+        "operationId": "DepartmentsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDepartmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nombre repetido en la sucursal."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Crear departamento",
+        "tags": [
+          "departments"
+        ]
+      }
+    },
+    "/api/departments/{id}": {
+      "patch": {
+        "description": "Cambia el nombre o lo activa/desactiva. No se elimina; solo se desactiva sin personas activas.",
+        "operationId": "DepartmentsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDepartmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nombre repetido o con personas asignadas."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Editar departamento",
+        "tags": [
+          "departments"
+        ]
+      }
+    },
+    "/api/org-chart": {
+      "get": {
+        "description": "Lista plana de personas activas (sin correo ni rol); el árbol se arma con `managerId`. Los jefes que quedan fuera del filtro llegan con `external: true`.",
+        "operationId": "OrgChartController_findAll",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrgChartNodeDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Organigrama",
+        "tags": [
+          "org-chart"
+        ]
+      }
+    },
+    "/api/org-chart/managers": {
+      "get": {
+        "description": "Hasta 20 personas activas de cualquier sucursal. Con `excludeUserId` omite a la persona y a su equipo (formarían un ciclo).",
+        "operationId": "OrgChartController_findManagers",
+        "parameters": [
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "excludeUserId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ManagerCandidateDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Buscar jefe directo",
+        "tags": [
+          "org-chart"
+        ]
+      }
+    },
+    "/api/org-chart/members": {
+      "patch": {
+        "description": "Aplica los mismos cambios a todas, o a ninguna si una falla.",
+        "operationId": "OrgChartController_placeMany",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceMembersDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacedMembersDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ubicar a varias personas",
+        "tags": [
+          "org-chart"
+        ]
+      }
+    },
+    "/api/org-chart/members/{userId}": {
+      "patch": {
+        "description": "Sucursal base, departamento, jefe directo y puesto. Nadie cambia su propia ubicación (salvo el usuario raíz).",
+        "operationId": "OrgChartController_place",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceMemberDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacedMembersDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ciclo, jefe inactivo o departamento de otra sucursal."
+          },
+          "403": {
+            "description": "Sucursal ajena o ubicación propia."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ubicar a una persona",
+        "tags": [
+          "org-chart"
         ]
       }
     },
@@ -7371,9 +7699,9 @@
               "enum": [
                 "CANCELLED",
                 "PENDING",
+                "REJECTED",
                 "IN_TRANSIT",
-                "COMPLETED",
-                "REJECTED"
+                "COMPLETED"
               ]
             }
           }
@@ -8670,9 +8998,9 @@
               "enum": [
                 "CANCELLED",
                 "PENDING",
+                "REJECTED",
                 "IN_TRANSIT",
-                "COMPLETED",
-                "REJECTED"
+                "COMPLETED"
               ]
             }
           }
@@ -12724,6 +13052,518 @@
           "attendance"
         ]
       }
+    },
+    "/api/attendance/requests/attachment-signature": {
+      "post": {
+        "description": "Firma de Cloudinary para subir una imagen privada (`authenticated`, jpg/png/webp) a `attendance-requests/<userId>/<uuid>`. Se envía en `POST /attendance/requests` como `attachmentPublicId`.",
+        "operationId": "AttendanceRequestsController_createAttachmentSignature",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedPhotoUploadDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Firma para subir un adjunto",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests": {
+      "post": {
+        "description": "Corrección de checada (olvidada o con hora equivocada), justificación de retardo o falta, permiso, vacaciones o incapacidad. Hasta 31 días atrás; permisos hasta 365 días adelante y 31 días de duración.",
+        "operationId": "AttendanceRequestsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAttendanceRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceRequestDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Fechas empalmadas con otra solicitud o demasiadas solicitudes pendientes."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Crear solicitud propia",
+        "tags": [
+          "attendance"
+        ]
+      },
+      "get": {
+        "description": "`scope=TEAM`: las de sus subordinados directos. `scope=BRANCH` (attendance:approve): las de sus sucursales. Filtros: estatus, tipo, sucursal, usuario; búsqueda por nombre.",
+        "operationId": "AttendanceRequestsController_findAll",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AttendanceRequestStatus"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AttendanceRequestType"
+            }
+          },
+          {
+            "name": "scope",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AttendanceRequestScope"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 10,
+              "type": "number"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/QuerySortDto"
+            }
+          },
+          {
+            "name": "filters",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/QueryFiltersDto"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAttendanceRequestsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bandeja de solicitudes",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests/me": {
+      "get": {
+        "operationId": "AttendanceRequestsController_findMine",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AttendanceRequestStatus"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AttendanceRequestType"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 10,
+              "type": "number"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/QuerySortDto"
+            }
+          },
+          {
+            "name": "filters",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/QueryFiltersDto"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAttendanceRequestsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mis solicitudes",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests/{id}/cancel": {
+      "patch": {
+        "description": "Solo solicitudes pendientes.",
+        "operationId": "AttendanceRequestsController_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador de la solicitud.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceRequestDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ya no está pendiente."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cancelar solicitud propia",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests/{id}/attachment": {
+      "get": {
+        "description": "URL temporal (5 min). Solo el solicitante o quien aprueba en la sucursal de la solicitud.",
+        "operationId": "AttendanceRequestsController_getAttachmentUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador de la solicitud.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedUrlDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sin adjunto o sin acceso."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ver adjunto de una solicitud",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests/pending-count": {
+      "get": {
+        "description": "Sin contar las propias.",
+        "operationId": "AttendanceRequestsController_pendingCount",
+        "parameters": [
+          {
+            "name": "branchId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingCountDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Solicitudes pendientes por revisar",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests/{id}/approve": {
+      "patch": {
+        "description": "Una corrección aprobada crea la checada olvidada (MANUAL) o corrige la hora de la existente (ADJUSTED), respetando la secuencia. Justificaciones y permisos se reflejan en el resumen. La resuelve el jefe directo actual o quien tenga attendance:approve en la sucursal; nunca la propia.",
+        "operationId": "AttendanceRequestsController_approve",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador de la solicitud.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveAttendanceRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceRequestDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Solicitud propia, o no es su jefe directo ni RH."
+          },
+          "409": {
+            "description": "Ya revisada o la corrección rompe la secuencia de checadas."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Aprobar solicitud",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/requests/{id}/reject": {
+      "patch": {
+        "description": "Comentario obligatorio. No se pueden rechazar solicitudes propias.",
+        "operationId": "AttendanceRequestsController_reject",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Identificador de la solicitud.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectAttendanceRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceRequestDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Solicitud propia, o no es su jefe directo ni RH."
+          },
+          "409": {
+            "description": "Ya revisada."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rechazar solicitud",
+        "tags": [
+          "attendance"
+        ]
+      }
     }
   },
   "info": {
@@ -14370,6 +15210,244 @@
       "UpdatePermissionDto": {
         "type": "object",
         "properties": {}
+      },
+      "DepartmentResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "membersCount": {
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "isActive",
+          "branchId",
+          "membersCount",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "CreateDepartmentDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "name",
+          "branchId"
+        ]
+      },
+      "UpdateDepartmentDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OrgChartNodeDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string",
+            "nullable": true
+          },
+          "managerId": {
+            "type": "string",
+            "nullable": true
+          },
+          "departmentId": {
+            "type": "string",
+            "nullable": true
+          },
+          "primaryBranchId": {
+            "type": "string",
+            "nullable": true
+          },
+          "reportsCount": {
+            "type": "number"
+          },
+          "external": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "position",
+          "managerId",
+          "departmentId",
+          "primaryBranchId",
+          "reportsCount",
+          "external"
+        ]
+      },
+      "OrgChartRefDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "ManagerCandidateDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string",
+            "nullable": true
+          },
+          "department": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OrgChartRefDto"
+              }
+            ]
+          },
+          "primaryBranch": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OrgChartRefDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "position",
+          "department",
+          "primaryBranch"
+        ]
+      },
+      "PlaceMembersDto": {
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "primaryBranchId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "departmentId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "managerId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "position": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "userIds"
+        ]
+      },
+      "PlacedMembersDto": {
+        "type": "object",
+        "properties": {
+          "updated": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "updated"
+        ]
+      },
+      "PlaceMemberDto": {
+        "type": "object",
+        "properties": {
+          "primaryBranchId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "departmentId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "managerId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "position": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100
+          }
+        }
       },
       "CreateEmployeeDto": {
         "type": "object",
@@ -16951,6 +18029,10 @@
             "type": "string",
             "nullable": true
           },
+          "requestId": {
+            "type": "string",
+            "nullable": true
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -17019,6 +18101,7 @@
           "adjustedAt",
           "adjustmentReason",
           "originalRecordedAt",
+          "requestId",
           "createdAt",
           "updatedAt",
           "user",
@@ -17102,12 +18185,16 @@
           },
           "remoteRequiresBase": {
             "type": "boolean"
+          },
+          "overtimeThresholdMin": {
+            "type": "number"
           }
         },
         "required": [
           "photoMode",
           "noteMode",
-          "remoteRequiresBase"
+          "remoteRequiresBase",
+          "overtimeThresholdMin"
         ]
       },
       "AttendanceStatusBranchDto": {
@@ -17496,9 +18583,19 @@
           "HOLIDAY",
           "PENDING",
           "ABSENT",
+          "JUSTIFIED",
+          "LEAVE",
           "MISSING_CHECK_IN",
           "LATE",
           "ON_TIME"
+        ]
+      },
+      "AttendanceLeaveType": {
+        "type": "string",
+        "enum": [
+          "PERMISSION",
+          "VACATION",
+          "SICK_LEAVE"
         ]
       },
       "AttendanceDayRowDto": {
@@ -17515,6 +18612,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/DayWorkMode"
+              }
+            ]
+          },
+          "leaveType": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceLeaveType"
               }
             ]
           },
@@ -17560,6 +18665,9 @@
           "breakMinutes": {
             "type": "number"
           },
+          "mealDeductedMinutes": {
+            "type": "number"
+          },
           "lateMinutes": {
             "type": "number"
           },
@@ -17580,11 +18688,15 @@
           },
           "flaggedCount": {
             "type": "number"
+          },
+          "justified": {
+            "type": "boolean"
           }
         },
         "required": [
           "status",
           "mode",
+          "leaveType",
           "userId",
           "userName",
           "date",
@@ -17596,13 +18708,15 @@
           "expectedMinutes",
           "workedMinutes",
           "breakMinutes",
+          "mealDeductedMinutes",
           "lateMinutes",
           "earlyLeaveMinutes",
           "overtimeMinutes",
           "sessions",
           "incomplete",
           "inProgress",
-          "flaggedCount"
+          "flaggedCount",
+          "justified"
         ]
       },
       "AttendanceUserTotalDto": {
@@ -17641,6 +18755,12 @@
           "absences": {
             "type": "number"
           },
+          "justifiedCount": {
+            "type": "number"
+          },
+          "leaveDays": {
+            "type": "number"
+          },
           "incompleteSessions": {
             "type": "number"
           },
@@ -17660,6 +18780,8 @@
           "earlyLeaveCount",
           "earlyLeaveMinutes",
           "absences",
+          "justifiedCount",
+          "leaveDays",
           "incompleteSessions",
           "flaggedCount"
         ]
@@ -17925,6 +19047,9 @@
           "remoteRequiresBase": {
             "type": "boolean"
           },
+          "overtimeThresholdMin": {
+            "type": "number"
+          },
           "branchId": {
             "type": "string"
           },
@@ -17936,6 +19061,7 @@
           "photoMode",
           "noteMode",
           "remoteRequiresBase",
+          "overtimeThresholdMin",
           "branchId",
           "isDefault"
         ]
@@ -17959,6 +19085,11 @@
           },
           "remoteRequiresBase": {
             "type": "boolean"
+          },
+          "overtimeThresholdMin": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 120
           }
         },
         "required": [
@@ -18361,6 +19492,344 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "AttendanceRequestType": {
+        "type": "string",
+        "enum": [
+          "PUNCH_CORRECTION",
+          "LATE_JUSTIFICATION",
+          "ABSENCE_JUSTIFICATION",
+          "PERMISSION",
+          "VACATION",
+          "SICK_LEAVE"
+        ]
+      },
+      "CreateAttendanceRequestDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRequestType"
+              }
+            ]
+          },
+          "punchType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceType"
+              }
+            ]
+          },
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dateFrom": {
+            "type": "string"
+          },
+          "dateTo": {
+            "type": "string"
+          },
+          "requestedAt": {
+            "type": "string"
+          },
+          "targetRecordId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1000
+          },
+          "attachmentPublicId": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "type",
+          "branchId",
+          "reason"
+        ]
+      },
+      "AttendanceRequestStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED",
+          "CANCELLED"
+        ]
+      },
+      "AttendanceReviewerRole": {
+        "type": "string",
+        "enum": [
+          "MANAGER",
+          "HR"
+        ]
+      },
+      "AttendanceRequestUserDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "manager": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRefDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "manager"
+        ]
+      },
+      "AttendanceRequestTargetDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceType"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "recordedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "recordedAt"
+        ]
+      },
+      "AttendanceRequestDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRequestType"
+              }
+            ]
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRequestStatus"
+              }
+            ]
+          },
+          "punchType": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceType"
+              }
+            ]
+          },
+          "reviewedAs": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceReviewerRole"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "dateFrom": {
+            "type": "string"
+          },
+          "dateTo": {
+            "type": "string"
+          },
+          "requestedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "targetRecordId": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string"
+          },
+          "hasAttachment": {
+            "type": "boolean"
+          },
+          "reviewedById": {
+            "type": "string",
+            "nullable": true
+          },
+          "reviewedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "reviewComment": {
+            "type": "string",
+            "nullable": true
+          },
+          "canReview": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/AttendanceRequestUserDto"
+          },
+          "branch": {
+            "$ref": "#/components/schemas/AttendanceRefDto"
+          },
+          "reviewedBy": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRefDto"
+              }
+            ]
+          },
+          "targetRecord": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttendanceRequestTargetDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "status",
+          "punchType",
+          "reviewedAs",
+          "id",
+          "userId",
+          "branchId",
+          "dateFrom",
+          "dateTo",
+          "requestedAt",
+          "targetRecordId",
+          "reason",
+          "hasAttachment",
+          "reviewedById",
+          "reviewedAt",
+          "reviewComment",
+          "canReview",
+          "createdAt",
+          "updatedAt",
+          "user",
+          "branch",
+          "reviewedBy",
+          "targetRecord"
+        ]
+      },
+      "PaginatedAttendanceRequestsDto": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceRequestDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "page": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "totalPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "limit",
+          "totalPages"
+        ]
+      },
+      "AttendanceRequestScope": {
+        "type": "string",
+        "enum": [
+          "TEAM",
+          "BRANCH"
+        ]
+      },
+      "PendingCountDto": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "teamCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "count",
+          "teamCount"
+        ]
+      },
+      "ApproveAttendanceRequestDto": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
+      "RejectAttendanceRequestDto": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "comment"
         ]
       }
     }

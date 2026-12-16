@@ -185,6 +185,7 @@ export class AttendanceConfigService {
         photoMode: true,
         noteMode: true,
         remoteRequiresBase: true,
+        overtimeThresholdMin: true,
       },
     });
     return { ...policy, isDefault: false };

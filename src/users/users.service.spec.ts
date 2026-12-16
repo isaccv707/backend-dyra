@@ -24,10 +24,12 @@ describe('UsersService', () => {
       count: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
       delete: jest.Mock;
     };
     role: { findUnique: jest.Mock };
     $transaction: jest.Mock;
+    $executeRaw: jest.Mock;
   };
   const originalAdminEmail = process.env.ADMIN_EMAIL;
 
@@ -61,12 +63,15 @@ describe('UsersService', () => {
         count: jest.fn().mockResolvedValue(0),
         create: jest.fn((args: { data: unknown }) => args.data),
         update: jest.fn((args: { data: unknown }) => args.data),
+        updateMany: jest.fn(),
         delete: jest.fn(),
       },
       role: { findUnique: jest.fn() },
-      $transaction: jest.fn((queries: Promise<unknown>[]) =>
-        Promise.all(queries),
+      $transaction: jest.fn(
+        (arg: Promise<unknown>[] | ((tx: unknown) => unknown)) =>
+          typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
       ),
+      $executeRaw: jest.fn().mockResolvedValue(1),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -269,11 +274,51 @@ describe('UsersService', () => {
       expect(prisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'user-1' },
-          data: { isActive: false },
+          data: { isActive: false, tokenVersion: { increment: 1 } },
         }),
       );
     });
   });
+
+  describe('team of somebody who leaves', () => {
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(user({ managerId: 'boss' }));
+      prisma.user.delete.mockResolvedValue(user());
+    });
+    const movedUp = {
+      where: { managerId: 'user-1' },
+      data: { managerId: 'boss' },
+    };
+
+    it('moves up to their manager when deactivated', async () => {
+      await service.update('user-1', { isActive: false });
+      expect(prisma.user.updateMany).toHaveBeenCalledWith(movedUp);
+    });
+
+    it('moves up to their manager when deleted', async () => {
+      await service.remove('user-1', actor());
+      expect(prisma.user.updateMany).toHaveBeenCalledWith(movedUp);
+    });
+
+    it('stays put on any other change', async () => {
+      await service.update('user-1', { name: 'Ana María' });
+      expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not let the home branch be removed from the user', async () => {
+    prisma.user.findUnique.mockResolvedValue(
+      user({
+        primaryBranchId: 'branch-a',
+        branches: [{ id: 'branch-a' }, { id: 'branch-b' }],
+      }),
+    );
+    await expect(
+      service.update('user-1', { branchIds: ['branch-b'] }),
+    ).rejects.toThrow(ConflictException);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
   describe('authorization (actor)', () => {
     const BRANCH_A = { id: 'branch-a', name: 'A' };
     const BRANCH_B = { id: 'branch-b', name: 'B' };

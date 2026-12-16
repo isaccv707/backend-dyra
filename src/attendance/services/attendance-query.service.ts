@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  AttendanceRequestStatus,
+  AttendanceRequestType,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import {
@@ -24,6 +28,7 @@ import {
   FindAttendanceDto,
 } from '../dto/find-attendance.dto';
 import {
+  buildExcuses,
   buildUserDays,
   DailyRow,
   eachDate,
@@ -121,7 +126,7 @@ export class AttendanceQueryService {
     }
 
     const userIds = [...names.keys()];
-    const [assignments, holidays] = await Promise.all([
+    const [assignments, holidays, approved] = await Promise.all([
       this.context.findAssignmentsInRange(userIds, range.from, range.to),
       this.prisma.holiday.findMany({
         where: {
@@ -133,7 +138,30 @@ export class AttendanceQueryService {
         },
         select: { branchId: true, date: true },
       }),
+      this.prisma.attendanceRequest.findMany({
+        where: {
+          userId: { in: userIds },
+          status: AttendanceRequestStatus.APPROVED,
+          type: { not: AttendanceRequestType.PUNCH_CORRECTION },
+          dateFrom: { lte: dateOnlyToDate(range.to) },
+          dateTo: { gte: dateOnlyToDate(range.from) },
+        },
+        select: { userId: true, type: true, dateFrom: true, dateTo: true },
+      }),
     ]);
+    const excuses = buildExcuses(approved, range.from, range.to);
+    // Overtime threshold of each schedule's branch (its policy or the default).
+    const scheduleBranchIds = [
+      ...new Set(
+        assignments.flatMap((a) => (a.schedule ? [a.schedule.branchId] : [])),
+      ),
+    ];
+    const policies = scheduleBranchIds.length
+      ? await this.context.getPolicies(scheduleBranchIds)
+      : new Map<string, { overtimeThresholdMin: number }>();
+    const overtimeThresholds = new Map(
+      [...policies].map(([id, p]) => [id, p.overtimeThresholdMin]),
+    );
     const holidayKeys = new Set(
       holidays.map((h) => `${h.branchId}|${dateToDateOnly(h.date)}`),
     );
@@ -160,6 +188,8 @@ export class AttendanceQueryService {
         assignments: assignmentsByUser.get(userId) ?? [],
         holidays: holidayKeys,
         now,
+        excuses: excuses.get(userId),
+        overtimeThresholds,
       });
       if (rows.length === 0) continue;
       days.push(...rows);

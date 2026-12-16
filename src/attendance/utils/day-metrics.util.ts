@@ -1,7 +1,27 @@
+import { AttendanceRequestType } from '@prisma/client';
 import { startOfLocalDay } from 'src/tickets/constants/business-hours';
 import { MAX_SHIFT_MS } from '../attendance.constants';
 
 const MINUTE_MS = 60_000;
+
+/** Request types that cover whole days of leave. */
+export const LEAVE_TYPES = [
+  AttendanceRequestType.PERMISSION,
+  AttendanceRequestType.VACATION,
+  AttendanceRequestType.SICK_LEAVE,
+] as const;
+
+export type LeaveType = (typeof LEAVE_TYPES)[number];
+
+/** Approved requests that apply to one day. */
+export interface DayExcuse {
+  /** LATE_JUSTIFICATION: the late arrival doesn't count. */
+  late: boolean;
+  /** ABSENCE_JUSTIFICATION: the absence becomes JUSTIFIED. */
+  absence: boolean;
+  /** Permission, vacation or sick leave covering the day. */
+  leave: LeaveType | null;
+}
 
 export interface ScheduleDayLike {
   startMinute: number;
@@ -27,6 +47,8 @@ export interface SessionLike {
  * ABSENT: workday over with no punch.
  * LATE / ON_TIME: first check-in after or before start + tolerance.
  * MISSING_CHECK_IN: only check-outs (punctuality unknown).
+ * JUSTIFIED: absence excused by an approved justification.
+ * LEAVE: workday covered by an approved permission/vacation/sick leave.
  * `inProgress` / `incomplete` tell an open or forgotten punch apart.
  */
 export type DayStatus =
@@ -35,6 +57,8 @@ export type DayStatus =
   | 'HOLIDAY'
   | 'PENDING'
   | 'ABSENT'
+  | 'JUSTIFIED'
+  | 'LEAVE'
   | 'MISSING_CHECK_IN'
   | 'LATE'
   | 'ON_TIME';
@@ -50,14 +74,27 @@ export interface DayMetrics {
   firstCheckIn: Date | null;
   lastCheckOut: Date | null;
   expectedMinutes: number;
+  /** Net worked time: registered pauses and the unregistered meal excluded. */
   workedMinutes: number;
   breakMinutes: number;
+  /**
+   * Part of the schedule's meal that wasn't punched as a pause and was taken
+   * off `workedMinutes` anyway (see `unrecordedMealMinutes`).
+   */
+  mealDeductedMinutes: number;
   /** Minutes after the scheduled start; only when LATE (beyond tolerance). */
   lateMinutes: number;
   /** Minutes before the scheduled end of the last check-out. */
   earlyLeaveMinutes: number;
-  /** Worked minus expected (all worked time on rest days and holidays). */
+  /**
+   * Worked minus expected (all worked time on rest days and holidays); 0 when
+   * below the branch's daily threshold.
+   */
   overtimeMinutes: number;
+  /** An approved request excuses the late arrival / early leave of the day. */
+  justified: boolean;
+  /** Approved leave covering the day. */
+  leaveType: LeaveType | null;
 }
 
 export interface DayInput {
@@ -71,6 +108,10 @@ export interface DayInput {
   /** Sessions dated on `date`. */
   sessions: SessionLike[];
   now: Date;
+  /** Approved requests of the day (none = undefined). */
+  excuse?: DayExcuse;
+  /** Daily overtime below this doesn't count (branch policy; default 0). */
+  overtimeThresholdMin?: number;
 }
 
 /** Scheduled start/end instants of a local day (end may be the next day). */
@@ -97,9 +138,33 @@ export function expectedMinutesOf(day: ScheduleDayLike) {
 const minutesBetween = (a: Date, b: Date) =>
   Math.round((b.getTime() - a.getTime()) / MINUTE_MS);
 
+/**
+ * The schedule's meal is unpaid and already left out of the expected time, so
+ * it is also taken off the worked time when the user didn't punch it as a
+ * pause: max(registered pauses, scheduled meal) is what gets excluded. Only
+ * once the user worked more than half of the expected time (a short day,
+ * e.g. leaving early with a permission, may have had no meal).
+ */
+export function unrecordedMealMinutes(
+  day: ScheduleDayLike,
+  workedMinutes: number,
+  breakMinutes: number,
+) {
+  const missing = Math.max(0, day.breakMinutes - breakMinutes);
+  if (missing === 0) return 0;
+  if (workedMinutes <= expectedMinutesOf(day) / 2) return 0;
+  return Math.min(missing, workedMinutes);
+}
+
+/** Overtime only counts from the threshold up (then all of it). */
+const applyThreshold = (minutes: number, threshold: number) =>
+  minutes >= Math.max(threshold, 1) ? minutes : 0;
+
 /** Punctuality and hours of one user on one local day. Pure. */
 export function evaluateDay(input: DayInput): DayMetrics {
   const { sessions, now } = input;
+  const excuse = input.excuse;
+  const leaveType = excuse?.leave ?? null;
   const checkIns = sessions
     .map((s) => s.checkIn?.recordedAt)
     .filter((d): d is Date => !!d);
@@ -112,10 +177,11 @@ export function evaluateDay(input: DayInput): DayMetrics {
   const lastCheckOut = checkOuts.length
     ? new Date(Math.max(...checkOuts.map((d) => d.getTime())))
     : null;
-  const workedMinutes = sessions.reduce((sum, s) => sum + s.workedMinutes, 0);
+  const grossWorked = sessions.reduce((sum, s) => sum + s.workedMinutes, 0);
   const breakMinutes = sessions.reduce((sum, s) => sum + s.breakMinutes, 0);
   const inProgress = sessions.some((s) => s.inProgress);
   const incomplete = sessions.some((s) => s.incomplete);
+  const threshold = input.overtimeThresholdMin ?? 0;
 
   const base: DayMetrics = {
     status: 'NO_SCHEDULE',
@@ -126,11 +192,14 @@ export function evaluateDay(input: DayInput): DayMetrics {
     firstCheckIn,
     lastCheckOut,
     expectedMinutes: 0,
-    workedMinutes,
+    workedMinutes: grossWorked,
     breakMinutes,
+    mealDeductedMinutes: 0,
     lateMinutes: 0,
     earlyLeaveMinutes: 0,
     overtimeMinutes: 0,
+    justified: false,
+    leaveType: null,
   };
 
   if (!input.hasSchedule) {
@@ -141,7 +210,7 @@ export function evaluateDay(input: DayInput): DayMetrics {
     return {
       ...base,
       status: input.holiday ? 'HOLIDAY' : 'REST',
-      overtimeMinutes: workedMinutes,
+      overtimeMinutes: applyThreshold(grossWorked, threshold),
     };
   }
 
@@ -156,9 +225,15 @@ export function evaluateDay(input: DayInput): DayMetrics {
   };
 
   if (sessions.length === 0) {
+    if (leaveType) {
+      return { ...scheduled, status: 'LEAVE', expectedMinutes: 0, leaveType };
+    }
     // Absent once the shift is over (and no forgotten check-in can still come).
     const over = now.getTime() > end.getTime();
-    return { ...scheduled, status: over ? 'ABSENT' : 'PENDING' };
+    if (!over) return { ...scheduled, status: 'PENDING' };
+    return excuse?.absence
+      ? { ...scheduled, status: 'JUSTIFIED', justified: true }
+      : { ...scheduled, status: 'ABSENT' };
   }
 
   const lateBy = firstCheckIn ? minutesBetween(start, firstCheckIn) : 0;
@@ -167,15 +242,27 @@ export function evaluateDay(input: DayInput): DayMetrics {
     !inProgress && !incomplete && lastCheckOut
       ? Math.max(0, minutesBetween(lastCheckOut, end))
       : 0;
-  const overtimeMinutes =
-    inProgress || incomplete ? 0 : Math.max(0, workedMinutes - expectedMinutes);
+  // An open or forgotten session has no final worked time yet.
+  const settled = !inProgress && !incomplete;
+  const mealDeductedMinutes = settled
+    ? unrecordedMealMinutes(day, grossWorked, breakMinutes)
+    : 0;
+  const workedMinutes = grossWorked - mealDeductedMinutes;
+  const overtimeMinutes = settled
+    ? applyThreshold(Math.max(0, workedMinutes - expectedMinutes), threshold)
+    : 0;
 
   return {
     ...scheduled,
     status: !firstCheckIn ? 'MISSING_CHECK_IN' : late ? 'LATE' : 'ON_TIME',
     lateMinutes: late ? lateBy : 0,
     earlyLeaveMinutes,
+    workedMinutes,
+    mealDeductedMinutes,
     overtimeMinutes,
+    // A leave on a worked day (e.g. a permission to leave early) excuses it too.
+    justified: !!excuse?.late || !!leaveType,
+    leaveType,
   };
 }
 

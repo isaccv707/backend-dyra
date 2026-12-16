@@ -465,6 +465,59 @@ describe('AttendancePunchService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
   });
+
+  describe('applyCorrection', () => {
+    const correction = {
+      requestId: 'req-1',
+      userId: user.id,
+      branchId: BRANCH_ID,
+      punchType: 'CHECK_OUT' as const,
+      requestedAt: new Date(Date.now() - HOUR),
+      targetRecordId: null,
+      reason: 'Olvidé checar',
+    };
+
+    it('creates the forgotten punch linked to the request', async () => {
+      prisma.attendanceRecord.findFirst
+        .mockResolvedValueOnce({ type: 'CHECK_IN', recordedAt: new Date(0) })
+        .mockResolvedValueOnce(null);
+      const result = await service.applyCorrection(
+        prisma as never,
+        correction,
+        supervisor,
+      );
+      expect(result).toMatchObject({
+        source: 'MANUAL',
+        requestId: 'req-1',
+        createdById: supervisor.id,
+      });
+    });
+
+    it('rejects a correction that breaks the sequence (409)', async () => {
+      prisma.attendanceRecord.findFirst
+        .mockResolvedValueOnce({ type: 'CHECK_OUT', recordedAt: new Date(0) })
+        .mockResolvedValueOnce(null);
+      await expect(
+        service.applyCorrection(prisma as never, correction, supervisor),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it("refuses to move a punch that isn't the requester's (409)", async () => {
+      prisma.attendanceRecord.findUnique.mockResolvedValue({
+        id: RECORD_ID,
+        userId: 'someone-else',
+        recordedAt: new Date(0),
+      });
+      await expect(
+        service.applyCorrection(
+          prisma as never,
+          { ...correction, targetRecordId: RECORD_ID },
+          supervisor,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.attendanceRecord.update).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('fitsBetween', () => {

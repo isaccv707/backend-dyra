@@ -66,6 +66,17 @@ const EVIDENCE_LABEL: Record<EvidenceKind, string> = {
   note: 'un comentario',
 };
 
+/** What an approved PUNCH_CORRECTION request asks for. */
+export interface ApprovedCorrection {
+  requestId: string;
+  userId: string;
+  branchId: string;
+  punchType: AttendanceType;
+  requestedAt: Date;
+  targetRecordId: string | null;
+  reason: string;
+}
+
 export type AttendanceDayState = 'OFF' | 'WORKING' | 'ON_BREAK' | 'FINISHED';
 
 /** `attendance/<userId>/<uuid>`: the only selfie ids a user may attach. */
@@ -367,6 +378,75 @@ export class AttendancePunchService {
     }
   }
 
+  /**
+   * Applies an approved PUNCH_CORRECTION inside the caller's transaction:
+   * moves the target punch (ADJUSTED, keeps the original time) or creates the
+   * forgotten one (MANUAL). Same sequence rules as `adjust` / `createManual`.
+   */
+  async applyCorrection(
+    tx: Prisma.TransactionClient,
+    correction: ApprovedCorrection,
+    approver: RequestUser,
+  ) {
+    const { requestedAt, userId } = correction;
+    this.assertNotFuture(requestedAt);
+    await this.lockUser(tx, userId);
+    const reason = `Solicitud aprobada: ${correction.reason}`;
+
+    if (correction.targetRecordId) {
+      const record = await tx.attendanceRecord.findUnique({
+        where: { id: correction.targetRecordId },
+      });
+      if (!record || record.userId !== userId) {
+        throw new ConflictException('La checada a corregir ya no existe');
+      }
+      const { prev, next } = await this.findNeighbors(
+        tx,
+        userId,
+        record.recordedAt,
+        record.id,
+      );
+      const keepsOrder =
+        (!prev || prev.recordedAt < requestedAt) &&
+        (!next || requestedAt < next.recordedAt);
+      if (!keepsOrder) {
+        throw new ConflictException(
+          'La nueva hora debe quedar entre la checada anterior y la siguiente del usuario',
+        );
+      }
+      return tx.attendanceRecord.update({
+        where: { id: record.id },
+        data: {
+          recordedAt: requestedAt,
+          originalRecordedAt: record.originalRecordedAt ?? record.recordedAt,
+          status: AttendanceStatus.ADJUSTED,
+          adjustedById: approver.id,
+          adjustedAt: new Date(),
+          adjustmentReason: reason,
+          requestId: correction.requestId,
+        },
+      });
+    }
+
+    const { prev, next } = await this.findNeighbors(tx, userId, requestedAt);
+    if (!fitsBetween(prev, correction.punchType, requestedAt, next)) {
+      throw new ConflictException(SEQUENCE_ERROR);
+    }
+    return tx.attendanceRecord.create({
+      data: {
+        type: correction.punchType,
+        source: AttendanceSource.MANUAL,
+        status: AttendanceStatus.VALID,
+        recordedAt: requestedAt,
+        userId,
+        branchId: correction.branchId,
+        createdById: approver.id,
+        adjustmentReason: reason,
+        requestId: correction.requestId,
+      },
+    });
+  }
+
   /** Latest CHECK_IN of the user (start of the possibly open session). */
   private findLastCheckIn(
     db: PrismaService | Prisma.TransactionClient,
@@ -421,7 +501,7 @@ export class AttendancePunchService {
     return branch;
   }
 
-  private async assertUserBelongsToBranch(userId: string, branchId: string) {
+  async assertUserBelongsToBranch(userId: string, branchId: string) {
     const target = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { isActive: true, branches: { select: { id: true } } },

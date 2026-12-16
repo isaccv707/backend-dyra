@@ -1,7 +1,8 @@
 export const PERMISSIONS = [
   {
     action: 'attendance:check',
-    description: 'Registrar entradas y salidas propias y ver su historial',
+    description:
+      'Registrar entradas y salidas propias, ver su historial y hacer solicitudes (correcciones, justificaciones, permisos)',
   },
   {
     action: 'attendance:read',
@@ -16,6 +17,11 @@ export const PERMISSIONS = [
     action: 'attendance:configure',
     description:
       'Configurar zonas, políticas de evidencia, modalidades, turnos y feriados',
+  },
+  {
+    action: 'attendance:approve',
+    description:
+      'Aprobar o rechazar solicitudes de asistencia de los usuarios de sus sucursales',
   },
 
   { action: 'authors:create', description: 'Crear autores' },
@@ -37,6 +43,23 @@ export const PERMISSIONS = [
   { action: 'customers:read', description: 'Leer clientes' },
   { action: 'customers:update', description: 'Actualizar clientes' },
   { action: 'customers:delete', description: 'Eliminar clientes' },
+
+  { action: 'departments:create', description: 'Crear departamentos' },
+  { action: 'departments:read', description: 'Leer departamentos' },
+  {
+    action: 'departments:update',
+    description: 'Editar, activar y desactivar departamentos',
+  },
+
+  {
+    action: 'org-chart:read',
+    description: 'Ver el organigrama de sus sucursales',
+  },
+  {
+    action: 'org-chart:update',
+    description:
+      'Asignar departamento, puesto y jefe directo (el jefe directo revisa las solicitudes de su equipo)',
+  },
 
   {
     action: 'device-catalog:create',

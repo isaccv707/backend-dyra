@@ -20,6 +20,8 @@ import { CustomersModule } from './customers/customers.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { RolesPermissionsModule } from './roles-permissions/roles-permissions.module';
+import { DepartmentsModule } from './departments/departments.module';
+import { OrgChartModule } from './org-chart/org-chart.module';
 import { EmployeesModule } from './employees/employees.module';
 import { LocationsModule } from './locations/locations.module';
 import { DevicesModule } from './devices/devices.module';
@@ -61,6 +63,8 @@ import { AttendanceModule } from './attendance/attendance.module';
     AuthModule,
     UsersModule,
     RolesPermissionsModule,
+    DepartmentsModule,
+    OrgChartModule,
     EmployeesModule,
     LocationsModule,
     DevicesModule,
