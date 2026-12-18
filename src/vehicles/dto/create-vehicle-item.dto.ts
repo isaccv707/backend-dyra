@@ -76,7 +76,7 @@ export class CreateVehicleItemDto {
   @IsOptional()
   @IsString()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @IsString()

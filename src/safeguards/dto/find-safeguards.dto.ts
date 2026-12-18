@@ -9,7 +9,7 @@ export class FindSafeguardsDto extends PaginatedQueryDto {
 
   @IsOptional()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true')

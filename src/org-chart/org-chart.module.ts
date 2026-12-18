@@ -5,5 +5,6 @@ import { OrgChartService } from './org-chart.service';
 @Module({
   controllers: [OrgChartController],
   providers: [OrgChartService],
+  exports: [OrgChartService],
 })
 export class OrgChartModule {}

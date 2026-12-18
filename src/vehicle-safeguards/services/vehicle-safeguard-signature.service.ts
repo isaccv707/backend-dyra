@@ -54,8 +54,8 @@ export class VehicleSafeguardSignatureService {
           include: VEHICLE_SAFEGUARD_INCLUDE,
         });
 
-        await tx.employee.update({
-          where: { id: safeguard.employeeId },
+        await tx.user.update({
+          where: { id: safeguard.userId },
           data: { hasSignedVehicleResponsibility: true },
         });
 

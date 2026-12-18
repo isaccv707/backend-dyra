@@ -120,7 +120,7 @@ export class VehiclesController {
   @ApiOperation({
     summary: 'Asignar vehículo',
     description:
-      'Asigna un vehículo disponible a un empleado o a una ubicación (exclusivo, nunca ambos).',
+      'Asigna un vehículo disponible a un usuario o a una ubicación (exclusivo, nunca ambos).',
   })
   @ApiParam({ name: 'id', description: 'Identificador del vehículo.' })
   @ApiResponse({ status: 200, description: 'Vehículo asignado exitosamente.' })
@@ -138,7 +138,7 @@ export class VehiclesController {
   @ApiOperation({
     summary: 'Liberar vehículo',
     description:
-      'Quita la asignación de un vehículo (empleado o ubicación) y lo deja disponible.',
+      'Quita la asignación de un vehículo (usuario o ubicación) y lo deja disponible.',
   })
   @ApiParam({ name: 'id', description: 'Identificador del vehículo.' })
   @ApiResponse({ status: 200, description: 'Vehículo liberado exitosamente.' })

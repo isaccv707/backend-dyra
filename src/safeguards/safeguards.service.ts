@@ -9,11 +9,11 @@ import { SafeguardPdfService } from './services/safeguard-pdf.service';
 import { SafeguardRecordsService } from './services/safeguard-records.service';
 import { SafeguardSignatureService } from './services/safeguard-signature.service';
 import {
-  CreateFromEmployeeDevicesInput,
+  CreateFromUserDevicesInput,
   SafeguardWithDetails,
 } from './types/safeguard.types';
 
-export type { CreateFromEmployeeDevicesInput } from './types/safeguard.types';
+export type { CreateFromUserDevicesInput } from './types/safeguard.types';
 
 /**
  * Entry point of device safeguards (ADM.F.18) for the controller and other
@@ -28,16 +28,16 @@ export class SafeguardsService {
     private readonly pdf: SafeguardPdfService,
   ) {}
 
-  createFromEmployeeDevices(
+  createFromUserDevices(
     tx: Prisma.TransactionClient,
-    employeeId: string,
-    input: CreateFromEmployeeDevicesInput,
+    userId: string,
+    input: CreateFromUserDevicesInput,
   ): Promise<SafeguardWithDetails> {
-    return this.generation.createFromEmployeeDevices(tx, employeeId, input);
+    return this.generation.createFromUserDevices(tx, userId, input);
   }
 
-  closeCurrentForEmployee(tx: Prisma.TransactionClient, employeeId: string) {
-    return this.generation.closeCurrentForEmployee(tx, employeeId);
+  closeCurrentForUser(tx: Prisma.TransactionClient, userId: string) {
+    return this.generation.closeCurrentForUser(tx, userId);
   }
 
   create(dto: CreateSafeguardDto, user: BranchScopedUser & { id: string }) {

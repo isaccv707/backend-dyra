@@ -72,12 +72,12 @@ export class DevicesService {
     return this.assignments.retire(deviceId, dto, user);
   }
 
-  releaseAllForEmployee(
+  releaseAllForUser(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     reason: string,
   ) {
-    return this.assignments.releaseAllForEmployee(tx, employeeId, reason);
+    return this.assignments.releaseAllForUser(tx, userId, reason);
   }
 
   // Transfers

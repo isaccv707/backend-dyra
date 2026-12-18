@@ -1,49 +1,48 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DeviceStatus, Prisma } from '@prisma/client';
+import { getSafeguardHolder } from 'src/users/utils/equipment-holder.util';
 import { getVehicleInspectionItemSection } from '../constants/vehicle-inspection-items.const';
 import { VEHICLE_SAFEGUARD_INCLUDE } from '../constants/vehicle-safeguard-query.const';
 import { VehicleSafeguardInspectionItemDto } from '../dto/vehicle-safeguard-inspection-item.dto';
 import {
-  CreateFromEmployeeVehicleInput,
+  CreateFromUserVehicleInput,
   InspectionItemCreateInput,
   VehicleSafeguardWithDetails,
 } from '../types/vehicle-safeguard.types';
 
 /**
- * Builds a new version of an employee's vehicle safeguard from the vehicle
+ * Builds a new version of a user's vehicle safeguard from the vehicle
  * assigned now (inside the caller's transaction) and closes the current one.
  */
 @Injectable()
 export class VehicleSafeguardGenerationService {
-  async createFromEmployeeVehicle(
+  async createFromUserVehicle(
     tx: Prisma.TransactionClient,
-    employeeId: string,
-    input: CreateFromEmployeeVehicleInput,
+    userId: string,
+    input: CreateFromUserVehicleInput,
   ): Promise<VehicleSafeguardWithDetails> {
-    const employee = await tx.employee.findUniqueOrThrow({
-      where: { id: employeeId },
-    });
+    const holder = await getSafeguardHolder(tx, userId);
 
     const vehicle = await tx.vehicleItem.findFirst({
-      where: { employeeId, status: DeviceStatus.ASSIGNED },
+      where: { userId, status: DeviceStatus.ASSIGNED },
       include: { catalog: true },
     });
 
     if (!vehicle) {
       throw new BadRequestException(
-        'El empleado no tiene ningún vehículo asignado actualmente',
+        'El usuario no tiene ningún vehículo asignado actualmente',
       );
     }
 
     const existing = await tx.vehicleSafeguard.findFirst({
-      where: { employeeId, supersededAt: null },
+      where: { userId, supersededAt: null },
       include: VEHICLE_SAFEGUARD_INCLUDE,
     });
 
     const usageType = input.usageType ?? existing?.usageType;
     if (!usageType) {
       throw new BadRequestException(
-        'usageType es obligatorio para generar la primera responsiva del empleado',
+        'usageType es obligatorio para generar la primera responsiva del usuario',
       );
     }
     const startDate = input.startDate ?? existing?.startDate ?? null;
@@ -72,12 +71,12 @@ export class VehicleSafeguardGenerationService {
 
     const safeguard = await tx.vehicleSafeguard.create({
       data: {
-        employeeId,
+        userId,
         vehicleId: vehicle.id,
-        branchId: employee.branchId,
-        employeeName: employee.name,
-        position: employee.position,
-        area: employee.department,
+        branchId: holder.branchId,
+        employeeName: holder.name,
+        position: holder.position,
+        area: holder.area,
         brand: vehicle.catalog.brand,
         model: vehicle.catalog.model,
         mileage: vehicle.mileage,
@@ -97,20 +96,17 @@ export class VehicleSafeguardGenerationService {
     });
 
     // A new version has to be signed again (the device flag is separate).
-    await tx.employee.update({
-      where: { id: employeeId },
+    await tx.user.update({
+      where: { id: userId },
       data: { hasSignedVehicleResponsibility: false },
     });
 
     return safeguard;
   }
 
-  async closeCurrentForEmployee(
-    tx: Prisma.TransactionClient,
-    employeeId: string,
-  ) {
+  async closeCurrentForUser(tx: Prisma.TransactionClient, userId: string) {
     await tx.vehicleSafeguard.updateMany({
-      where: { employeeId, supersededAt: null },
+      where: { userId, supersededAt: null },
       data: { supersededAt: new Date() },
     });
   }

@@ -22,7 +22,6 @@ import { UsersModule } from './users/users.module';
 import { RolesPermissionsModule } from './roles-permissions/roles-permissions.module';
 import { DepartmentsModule } from './departments/departments.module';
 import { OrgChartModule } from './org-chart/org-chart.module';
-import { EmployeesModule } from './employees/employees.module';
 import { LocationsModule } from './locations/locations.module';
 import { DevicesModule } from './devices/devices.module';
 import { SafeguardsModule } from './safeguards/safeguards.module';
@@ -65,7 +64,6 @@ import { AttendanceModule } from './attendance/attendance.module';
     RolesPermissionsModule,
     DepartmentsModule,
     OrgChartModule,
-    EmployeesModule,
     LocationsModule,
     DevicesModule,
     SafeguardsModule,

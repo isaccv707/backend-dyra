@@ -36,19 +36,18 @@ export class SafeguardRecordsService {
     dto: CreateSafeguardDto,
     user: BranchScopedUser & { id: string },
   ) {
-    const employee = await this.prisma.employee.findUnique({
-      where: { id: dto.employeeId },
+    const holder = await this.prisma.user.findUnique({
+      where: { id: dto.userId },
+      select: { primaryBranchId: true },
     });
-    if (!employee) {
-      throw new NotFoundException(
-        `Employee with ID '${dto.employeeId}' not found`,
-      );
+    if (!holder) {
+      throw new NotFoundException('Usuario no encontrado');
     }
-    assertBranchAccess(user, employee.branchId);
+    assertBranchAccess(user, holder.primaryBranchId);
 
     try {
       return await this.prisma.$transaction((tx) =>
-        this.generation.createFromEmployeeDevices(tx, dto.employeeId, {
+        this.generation.createFromUserDevices(tx, dto.userId, {
           usageType: dto.usageType,
           startDate: dto.startDate ? new Date(dto.startDate) : undefined,
           endDate: dto.endDate ? new Date(dto.endDate) : undefined,
@@ -71,7 +70,7 @@ export class SafeguardRecordsService {
     const finalWhere = {
       ...where,
       ...userBranchFilter(user, dto.branchId),
-      ...(dto.employeeId && { employeeId: dto.employeeId }),
+      ...(dto.userId && { userId: dto.userId }),
       ...(!dto.includeHistory && { supersededAt: null }),
     } as Prisma.SafeguardWhereInput;
 

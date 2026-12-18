@@ -8,9 +8,9 @@ import { configureApp } from 'src/app.setup';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { MailService } from 'src/mail/mail.service';
 import { MailQueueService } from 'src/mail/mail-queue.service';
-import { VehicleSafeguardsService } from 'src/vehicle-safeguards/vehicle-safeguards.service';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import { ensureE2eBaseData } from './support/e2e-seed';
+import { createStaff, deleteStaff } from './support/e2e-staff';
 
 /**
  * Vehicle safeguards (`/vehicle-safeguards`, ADM.F.01) end to end against a
@@ -141,7 +141,7 @@ describe('Resguardos de vehículo (e2e)', () => {
 
   const current = async (employee: string) => {
     const found = await prisma.vehicleSafeguard.findFirstOrThrow({
-      where: { employeeId: ids.employees[employee], supersededAt: null },
+      where: { userId: ids.employees[employee], supersededAt: null },
       select: { id: true },
     });
     return found.id;
@@ -188,13 +188,11 @@ describe('Resguardos de vehículo (e2e)', () => {
       ['beto', null],
       ['carla', 'Mensajería'],
     ] as const) {
-      const employee = await prisma.employee.create({
-        data: {
-          name: `${key} ${tag}`,
-          department: 'Logística',
-          position,
-          branchId: ids.branchA,
-        },
+      const employee = await createStaff(prisma, {
+        name: `${key} ${tag}`,
+        department: 'Logística',
+        position,
+        branchId: ids.branchA,
       });
       ids.employees[key] = employee.id;
       labels.set(employee.id, `<employee:${key}>`);
@@ -251,9 +249,7 @@ describe('Resguardos de vehículo (e2e)', () => {
     await prisma.vehicleCatalog.deleteMany({
       where: { name: { endsWith: tag } },
     });
-    await prisma.employee.deleteMany({
-      where: { branchId: { in: branchIds } },
-    });
+    await deleteStaff(prisma, branchIds);
     await prisma.user.deleteMany({ where: { id: { in: ids.userIds } } });
     await prisma.branch.deleteMany({ where: { id: { in: branchIds } } });
     await prisma.address.deleteMany({ where: { id: { in: ids.addressIds } } });
@@ -265,18 +261,18 @@ describe('Resguardos de vehículo (e2e)', () => {
     const url = '/vehicle-safeguards';
 
     await call('sin vehículo asignado', 400, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
       usageType: 'PERMANENT',
     });
     await call('empleado inexistente', 404, 'post', url, {
-      employeeId: branchA,
+      userId: branchA,
     });
     await call(
       'empleado de otra sucursal',
       403,
       'post',
       url,
-      { employeeId: employees.ana },
+      { userId: employees.ana },
       outsiderToken,
     );
 
@@ -288,7 +284,7 @@ describe('Resguardos de vehículo (e2e)', () => {
       'post',
       `/vehicles/${car.id}/assign`,
       {
-        employeeId: employees.ana,
+        userId: employees.ana,
         usageType: 'PERMANENT',
         inspectionItems: [
           { itemKey: 'tarjeta_circulacion', state: 'Bien' },
@@ -301,23 +297,23 @@ describe('Resguardos de vehículo (e2e)', () => {
 
     // Generado a mano
     const v2 = await call('conserva checklist y uso', 201, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
     });
     labels.set(v2.id, '<safeguard:v2>');
     await call('itemKey repetido', 400, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
       inspectionItems: [{ itemKey: 'manuales' }, { itemKey: 'manuales' }],
     });
     await call('itemKey inválido', 400, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
       inspectionItems: [{ itemKey: 'nope' }],
     });
     await call('temporal sin fecha de inicio', 400, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
       usageType: 'TEMPORARY',
     });
     const v3 = await call('temporal con checklist nuevo', 201, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
       usageType: 'TEMPORARY',
       startDate: '2026-11-01',
       endDate: '2026-12-31',
@@ -329,7 +325,7 @@ describe('Resguardos de vehículo (e2e)', () => {
     await call('liberar V1', 201, 'post', `/vehicles/${car.id}/unassign`);
     const car2 = await vehicle('V2');
     await call('asignar V2', 201, 'post', `/vehicles/${car2.id}/assign`, {
-      employeeId: employees.ana,
+      userId: employees.ana,
     });
     const v4 = await current('ana');
     labels.set(v4, '<safeguard:v4>');
@@ -345,7 +341,7 @@ describe('Resguardos de vehículo (e2e)', () => {
       'con historial',
       200,
       'get',
-      `${url}?employeeId=${employees.ana}&includeHistory=true&sort[field]=createdAt&sort[order]=asc`,
+      `${url}?userId=${employees.ana}&includeHistory=true&sort[field]=createdAt&sort[order]=asc`,
     );
     await call('búsqueda por nombre', 200, 'get', `${url}?search=ana`);
     await call(
@@ -393,7 +389,7 @@ describe('Resguardos de vehículo (e2e)', () => {
 
     // The employee is flagged for the vehicle only: the device flag is separate.
     const flags = () =>
-      prisma.employee.findUniqueOrThrow({
+      prisma.user.findUniqueOrThrow({
         where: { id: employees.ana },
         select: {
           hasSignedResponsibility: true,
@@ -405,7 +401,7 @@ describe('Resguardos de vehículo (e2e)', () => {
       hasSignedVehicleResponsibility: true,
     });
     const v5 = await call('nueva versión tras firmar', 201, 'post', url, {
-      employeeId: employees.ana,
+      userId: employees.ana,
     });
     labels.set(v5.id, '<safeguard:v5>');
     expect(await flags()).toEqual({
@@ -437,31 +433,33 @@ describe('Resguardos de vehículo (e2e)', () => {
       'vigentes tras borrar',
       200,
       'get',
-      `${url}?employeeId=${employees.ana}`,
+      `${url}?userId=${employees.ana}`,
     );
 
-    // Cierre al dar de baja al empleado (EmployeesService)
+    // Cierre al dar de baja al usuario
     const car3 = await vehicle('V3');
     await call('asignar a carla', 201, 'post', `/vehicles/${car3.id}/assign`, {
-      employeeId: employees.carla,
+      userId: employees.carla,
       usageType: 'PERMANENT',
     });
-    await prisma.$transaction((tx) =>
-      app
-        .get(VehicleSafeguardsService)
-        .closeCurrentForEmployee(tx, employees.carla),
+    await call(
+      'dar de baja a carla',
+      200,
+      'post',
+      `/users/${employees.carla}/offboard`,
     );
+    expect(JSON.stringify(trace)).not.toContain('no-login');
     await call(
       'carla sin vigente',
       200,
       'get',
-      `${url}?employeeId=${employees.carla}`,
+      `${url}?userId=${employees.carla}`,
     );
     await call(
       'carla con historial',
       200,
       'get',
-      `${url}?employeeId=${employees.carla}&includeHistory=true`,
+      `${url}?userId=${employees.carla}&includeHistory=true`,
     );
   });
 });
