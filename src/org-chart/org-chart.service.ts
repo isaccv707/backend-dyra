@@ -123,6 +123,12 @@ export class OrgChartService {
         'No puedes cambiar tu propio departamento, puesto o jefe directo',
       );
     }
+    // The manager reviews their requests: picking yourself grants that power.
+    if (dto.managerId === actor.id && !this.canBecomeManager(actor)) {
+      throw new ForbiddenException(
+        'Solo quien puede aprobar solicitudes de asistencia puede asignarse como jefe directo',
+      );
+    }
 
     return this.prisma.$transaction(async (tx) => {
       await lockOrgChart(tx);
@@ -289,6 +295,13 @@ export class OrgChartService {
       departmentId:
         dto.departmentId !== undefined ? (department?.id ?? null) : current,
     };
+  }
+
+  private canBecomeManager(user: RequestUser) {
+    return (
+      this.isRootUser(user) ||
+      user.role.permissions.includes('attendance:approve')
+    );
   }
 
   /** The root user has nobody above who could place them. */

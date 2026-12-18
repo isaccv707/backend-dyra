@@ -72,7 +72,7 @@ export class OrgChartController {
   @ApiOperation({
     summary: 'Ubicar a una persona',
     description:
-      'Sucursal base, departamento, jefe directo y puesto. Nadie cambia su propia ubicación (salvo el usuario raíz).',
+      'Sucursal base, departamento, jefe directo y puesto. Nadie cambia su propia ubicación (salvo el usuario raíz). Asignarse como jefe directo exige `attendance:approve` o ser el usuario raíz.',
   })
   @ApiResponse({ status: 200, type: PlacedMembersDto })
   @ApiResponse({

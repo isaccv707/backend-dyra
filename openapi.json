@@ -6584,7 +6584,7 @@
     },
     "/api/org-chart/members/{userId}": {
       "patch": {
-        "description": "Sucursal base, departamento, jefe directo y puesto. Nadie cambia su propia ubicación (salvo el usuario raíz).",
+        "description": "Sucursal base, departamento, jefe directo y puesto. Nadie cambia su propia ubicación (salvo el usuario raíz). Asignarse como jefe directo exige `attendance:approve` o ser el usuario raíz.",
         "operationId": "OrgChartController_place",
         "parameters": [
           {

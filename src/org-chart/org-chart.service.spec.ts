@@ -152,6 +152,31 @@ describe('OrgChartService', () => {
       },
     );
 
+    it('forbids naming oneself manager without attendance:approve', async () => {
+      await expect(
+        service.place(['user-1'], { managerId: 'hr-1' }, actor()),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'attendance:approve',
+        actor({
+          role: {
+            id: 'r',
+            name: 'RH',
+            permissions: ['org-chart:update', 'attendance:approve'],
+          },
+        }),
+      ],
+      ['the root user', actor({ email: ROOT_EMAIL })],
+    ])('lets %s name themselves manager', async (_label, who) => {
+      await service.place(['user-1'], { managerId: 'hr-1' }, who);
+      expect(savedData()).toEqual({ managerId: 'hr-1' });
+    });
+
     it('clears the manager with null', async () => {
       await service.place(['user-1'], { managerId: null }, actor());
       expect(savedData()).toEqual({ managerId: null });
