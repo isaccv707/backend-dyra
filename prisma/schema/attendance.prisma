@@ -12,6 +12,9 @@ enum AttendanceStatus {
   VALID
   FLAGGED
   ADJUSTED
+  /// Invalidated by a supervisor: kept for the audit, left out of the punch
+  /// sequence, work sessions and reports.
+  REJECTED
 }
 
 /// DEVICE: the user punched from their browser with geolocation.
@@ -27,6 +30,9 @@ enum AttendanceFlag {
   CLOCK_SKEW
   /// The branch policy asks for a photo/note that the punch did not carry.
   MISSING_EVIDENCE
+  /// Reading that a real device would hardly produce (0 m accuracy, impossible
+  /// travel since the previous punch): likely a simulated location.
+  SUSPICIOUS_LOCATION
 }
 
 /// Work arrangement assigned to a user. HYBRID = remote on `remoteWeekdays`.
@@ -308,6 +314,8 @@ model AttendanceRequest {
   /// PUNCH_CORRECTION only: punch type and proposed time.
   punchType      AttendanceType?   @map("punch_type")
   requestedAt    DateTime?         @map("requested_at")
+  /// Forgotten whole shift: CHECK_IN at requestedAt + CHECK_OUT at requestedEndAt.
+  requestedEndAt DateTime?         @map("requested_end_at")
   /// PUNCH_CORRECTION of an existing punch (null = forgotten punch).
   targetRecordId String?           @map("target_record_id")
   targetRecord   AttendanceRecord? @relation("AttendanceRequestTarget", fields: [targetRecordId], references: [id])

@@ -18,6 +18,7 @@ import { MAX_SHIFT_MS } from '../attendance.constants';
 import {
   ATTENDANCE_RECORD_INCLUDE,
   AttendanceRecordWithRelations,
+  COUNTED_RECORD,
   resolveRange,
   ResolvedRange,
 } from '../attendance.shared';
@@ -28,6 +29,7 @@ import {
   FindAttendanceDto,
 } from '../dto/find-attendance.dto';
 import {
+  assignmentOn,
   buildExcuses,
   buildUserDays,
   DailyRow,
@@ -213,6 +215,41 @@ export class AttendanceQueryService {
     return { from: range.from, to: range.to, days, users };
   }
 
+  /**
+   * Raw metrics of one user's local day (approved requests ignored): what a
+   * justification would excuse. null = nothing to report (no schedule, no
+   * punches) or a future day.
+   */
+  async evaluateUserDay(
+    userId: string,
+    date: string,
+    now = new Date(),
+  ): Promise<DailyRow | null> {
+    const range = resolveRange(date, date, now);
+    const [records, assignments] = await Promise.all([
+      this.fetchForSessions(range, { userId }),
+      this.context.findAssignmentsInRange([userId], date, date),
+    ]);
+    const schedule = assignmentOn(assignments, date)?.schedule ?? null;
+    const holiday = schedule
+      ? await this.prisma.holiday.findFirst({
+          where: { branchId: schedule.branchId, date: dateOnlyToDate(date) },
+          select: { id: true },
+        })
+      : null;
+    const [row] = buildUserDays({
+      userId,
+      userName: '',
+      dates: [date],
+      today: toLocalDate(now),
+      sessions: this.sessionsInRange(records, range),
+      assignments,
+      holidays: new Set(holiday ? [`${schedule!.branchId}|${date}`] : []),
+      now,
+    });
+    return row ?? null;
+  }
+
   /** Active users that can punch in the branch (or in the user's branches). */
   async listUsers(dto: AttendanceUsersQueryDto, user: RequestUser) {
     if (dto.branchId) assertBranchAccess(user, dto.branchId);
@@ -246,6 +283,7 @@ export class AttendanceQueryService {
     return this.prisma.attendanceRecord.findMany({
       where: {
         ...where,
+        ...COUNTED_RECORD,
         recordedAt: {
           gte: new Date(range.gte.getTime() - MAX_SHIFT_MS),
           lt: new Date(range.lt.getTime() + MAX_SHIFT_MS),

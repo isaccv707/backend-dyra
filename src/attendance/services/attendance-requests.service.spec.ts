@@ -14,6 +14,7 @@ import {
 } from '../dto/attendance-request.dto';
 import { toLocalDate } from '../utils/work-sessions.util';
 import { AttendancePunchService } from './attendance-punch.service';
+import { AttendanceQueryService } from './attendance-query.service';
 import {
   AttendanceRequestsService,
   ownsRequestAttachment,
@@ -87,11 +88,14 @@ describe('AttendanceRequestsService', () => {
   let punches: {
     applyCorrection: jest.Mock;
     assertUserBelongsToBranch: jest.Mock;
+    assertCorrectionFits: jest.Mock;
   };
+  let query: { evaluateUserDay: jest.Mock };
   let cloudinary: { getSignedImageUrl: jest.Mock };
   let prisma: {
     $transaction: jest.Mock;
     branch: { findUnique: jest.Mock };
+    user: { findUnique: jest.Mock; findFirst: jest.Mock };
     attendanceRecord: { findUnique: jest.Mock };
     attendanceRequest: {
       count: jest.Mock;
@@ -111,6 +115,12 @@ describe('AttendanceRequestsService', () => {
           typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
       ),
       branch: { findUnique: jest.fn().mockResolvedValue({ isActive: true }) },
+      user: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ manager: { isActive: true } }),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       attendanceRecord: { findUnique: jest.fn() },
       attendanceRequest: {
         count: jest.fn().mockResolvedValue(0),
@@ -128,6 +138,12 @@ describe('AttendanceRequestsService', () => {
     punches = {
       applyCorrection: jest.fn().mockResolvedValue({ id: RECORD_ID }),
       assertUserBelongsToBranch: jest.fn().mockResolvedValue(undefined),
+      assertCorrectionFits: jest.fn().mockResolvedValue(undefined),
+    };
+    query = {
+      evaluateUserDay: jest
+        .fn()
+        .mockResolvedValue({ status: 'ABSENT', earlyLeaveMinutes: 0 }),
     };
     cloudinary = {
       getSignedImageUrl: jest.fn().mockReturnValue({ url: 'u', expiresAt: 0 }),
@@ -138,6 +154,7 @@ describe('AttendanceRequestsService', () => {
         AttendanceRequestsService,
         { provide: PrismaService, useValue: prisma },
         { provide: CloudinaryService, useValue: cloudinary },
+        { provide: AttendanceQueryService, useValue: query },
         { provide: AttendancePunchService, useValue: punches },
       ],
     }).compile();
@@ -233,6 +250,141 @@ describe('AttendanceRequestsService', () => {
           user,
         ),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('rejects an absence justification for a day without an absence', async () => {
+      query.evaluateUserDay.mockResolvedValue({
+        status: 'ON_TIME',
+        earlyLeaveMinutes: 0,
+      });
+      await expect(service.create(dto(), user)).rejects.toThrow(
+        /no tienes una falta/,
+      );
+      query.evaluateUserDay.mockResolvedValue(null);
+      await expect(service.create(dto(), user)).rejects.toThrow(
+        /no tienes una falta/,
+      );
+      expect(prisma.attendanceRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts a late justification only for a late arrival or early leave', async () => {
+      const late = dto({ type: 'LATE_JUSTIFICATION' });
+      query.evaluateUserDay.mockResolvedValue({
+        status: 'ON_TIME',
+        earlyLeaveMinutes: 0,
+      });
+      await expect(service.create(late, user)).rejects.toThrow(
+        /no tienes un retardo/,
+      );
+      query.evaluateUserDay.mockResolvedValue({
+        status: 'ON_TIME',
+        earlyLeaveMinutes: 30,
+      });
+      await expect(service.create(late, user)).resolves.toBeDefined();
+      query.evaluateUserDay.mockResolvedValue({
+        status: 'LATE',
+        earlyLeaveMinutes: 0,
+      });
+      await expect(service.create(late, user)).resolves.toBeDefined();
+    });
+
+    it('re-checks a justification on approval', async () => {
+      prisma.attendanceRequest.findUnique.mockResolvedValue(pendingRequest());
+      query.evaluateUserDay.mockResolvedValue({
+        status: 'JUSTIFIED',
+        earlyLeaveMinutes: 0,
+      });
+      await expect(
+        service.approve(REQUEST_ID, {}, supervisor),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.attendanceRequest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects on filing a correction that would not fit the punches (409)', async () => {
+      punches.assertCorrectionFits.mockRejectedValue(
+        new ConflictException('no encaja'),
+      );
+      await expect(
+        service.create(
+          dto({
+            type: 'PUNCH_CORRECTION',
+            punchType: 'CHECK_OUT',
+            requestedAt: new Date(Date.now() - HOUR).toISOString(),
+          }),
+          user,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.attendanceRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('files a forgotten whole shift', async () => {
+      const start = new Date(Date.now() - 10 * HOUR);
+      const end = new Date(Date.now() - 2 * HOUR);
+      await service.create(
+        dto({
+          type: 'PUNCH_CORRECTION',
+          punchType: 'CHECK_IN',
+          requestedAt: start.toISOString(),
+          requestedEndAt: end.toISOString(),
+        }),
+        user,
+      );
+      expect(punches.assertCorrectionFits).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ requestedAt: start, requestedEndAt: end }),
+      );
+      const { data } = prisma.attendanceRequest.create.mock.calls[0][0];
+      expect(data).toMatchObject({
+        punchType: 'CHECK_IN',
+        requestedEndAt: end,
+      });
+    });
+
+    it.each([
+      ['with a check-out type', 'CHECK_OUT', -2, -1],
+      ['ending before it starts', 'CHECK_IN', -2, -3],
+      ['longer than a shift', 'CHECK_IN', -20, -1],
+      ['ending in the future', 'CHECK_IN', -2, 1],
+    ] as const)('rejects a whole shift %s', async (_l, punchType, from, to) => {
+      await expect(
+        service.create(
+          dto({
+            type: 'PUNCH_CORRECTION',
+            punchType,
+            requestedAt: new Date(Date.now() + from * HOUR).toISOString(),
+            requestedEndAt: new Date(Date.now() + to * HOUR).toISOString(),
+          }),
+          user,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('refuses a request nobody could review (409)', async () => {
+      prisma.user.findUnique.mockResolvedValue({ manager: null });
+      await expect(service.create(dto(), user)).rejects.toThrow(
+        /Nadie puede revisar tu solicitud/,
+      );
+      expect(prisma.attendanceRequest.create).not.toHaveBeenCalled();
+
+      // Without a manager, another approver of the branch is enough.
+      prisma.user.findFirst.mockResolvedValue({ id: supervisor.id });
+      await expect(service.create(dto(), user)).resolves.toBeDefined();
+      expect(prisma.user.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: { not: user.id } }),
+        }),
+      );
+    });
+
+    it('tells the owner which pending requests nobody can review', async () => {
+      prisma.attendanceRequest.findMany.mockResolvedValue([
+        pendingRequest(),
+        pendingRequest({ id: 'r2', status: 'APPROVED' }),
+      ]);
+      prisma.attendanceRequest.count.mockResolvedValue(2);
+      prisma.user.findUnique.mockResolvedValue({ manager: null });
+      const { data } = await service.findMine({}, user);
+      expect(data.map((r) => r.reviewerAvailable)).toEqual([false, true]);
     });
 
     it('rejects overlapping leaves and too many pending requests', async () => {

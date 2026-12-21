@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { AttendanceStatus, Prisma } from '@prisma/client';
 import { startOfLocalDay } from 'src/tickets/constants/business-hours';
 import { DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS } from './attendance.constants';
 import { toLocalDate } from './utils/work-sessions.util';
@@ -13,6 +13,11 @@ export const ATTENDANCE_RECORD_INCLUDE = {
   adjustedBy: REF,
   zone: REF,
 } satisfies Prisma.AttendanceRecordInclude;
+
+/** Punches that count: everything but the ones a supervisor rejected. */
+export const COUNTED_RECORD = {
+  status: { not: AttendanceStatus.REJECTED },
+} satisfies Prisma.AttendanceRecordWhereInput;
 
 export type AttendanceRecordWithRelations = Prisma.AttendanceRecordGetPayload<{
   include: typeof ATTENDANCE_RECORD_INCLUDE;

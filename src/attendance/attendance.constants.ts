@@ -7,6 +7,26 @@ export const MAX_ACCURACY_M = 200;
  */
 export const MAX_ACCURACY_TOLERANCE_M = 100;
 
+/**
+ * A reading claiming better accuracy than this (meters) is flagged
+ * SUSPICIOUS_LOCATION: real devices never report 0 m, location simulators do.
+ */
+export const MIN_PLAUSIBLE_ACCURACY_M = 1;
+
+/**
+ * Travel speed (m/s, ~250 km/h) between two punches above which the second one
+ * is flagged SUSPICIOUS_LOCATION; only checked over MIN_TRAVEL_CHECK_M so GPS
+ * jitter on nearby readings never trips it.
+ */
+export const MAX_TRAVEL_SPEED_MPS = 70;
+export const MIN_TRAVEL_CHECK_M = 2_000;
+
+/**
+ * Shortest gap (ms) between two punches of the same user: stops double taps
+ * and 0-minute sessions (check-in → check-out seconds apart).
+ */
+export const MIN_PUNCH_GAP_MS = 60 * 1000;
+
 /** Client clock drift (ms) tolerated before flagging CLOCK_SKEW. */
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -15,6 +35,12 @@ export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
  * check in again and can no longer check out against it.
  */
 export const MAX_SHIFT_MS = 16 * 60 * 60 * 1000;
+
+/**
+ * How far back (days) a work mode / schedule assignment may start: enough to
+ * fix the current pay period after a late setup.
+ */
+export const MAX_ASSIGNMENT_PAST_DAYS = 31;
 
 /** Longest date range (days) accepted by summaries and exports. */
 export const MAX_RANGE_DAYS = 93;
