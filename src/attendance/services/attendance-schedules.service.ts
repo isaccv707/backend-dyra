@@ -12,6 +12,7 @@ import {
 } from 'src/common/utils/branch-access.util';
 import { handleDatabaseErrors } from 'src/common/handle-db-errors';
 import {
+  ApplyOfficialHolidaysDto,
   CreateHolidayDto,
   CreateWorkScheduleDto,
   FindHolidaysDto,
@@ -21,6 +22,7 @@ import {
 } from '../dto/attendance-schedule.dto';
 import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
 import { MAX_SCHEDULE_SPAN_MIN } from '../utils/day-metrics.util';
+import { officialHolidays } from '../utils/official-holidays.util';
 
 export const SCHEDULE_DAY_SELECT = {
   weekday: true,
@@ -169,6 +171,40 @@ export class AttendanceSchedulesService {
         conflict: () => 'Ya hay un día feriado registrado en esa fecha',
       });
     }
+  }
+
+  /**
+   * Adds the LFT rest days of `year` to each branch (all of the actor's,
+   * active). Dates a branch already has are kept as they are.
+   */
+  async applyOfficialHolidays(
+    dto: ApplyOfficialHolidaysDto,
+    actor: RequestUser,
+  ) {
+    for (const branchId of dto.branchIds) assertBranchAccess(actor, branchId);
+    const active = await this.prisma.branch.count({
+      where: { id: { in: dto.branchIds }, isActive: true },
+    });
+    if (active !== dto.branchIds.length) {
+      throw new NotFoundException('Sucursal no encontrada o inactiva');
+    }
+
+    const days = officialHolidays(dto.year);
+    const { count } = await this.prisma.holiday.createMany({
+      data: dto.branchIds.flatMap((branchId) =>
+        days.map((d) => ({
+          branchId,
+          date: dateOnlyToDate(d.date),
+          name: d.name,
+          createdById: actor.id,
+        })),
+      ),
+      skipDuplicates: true,
+    });
+    return {
+      created: count,
+      skipped: days.length * dto.branchIds.length - count,
+    };
   }
 
   async deleteHoliday(id: string, actor: RequestUser) {

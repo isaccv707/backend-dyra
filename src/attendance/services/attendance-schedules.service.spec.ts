@@ -31,7 +31,7 @@ describe('AttendanceSchedulesService', () => {
   let service: AttendanceSchedulesService;
   let prisma: {
     $transaction: jest.Mock;
-    branch: { findUnique: jest.Mock };
+    branch: { findUnique: jest.Mock; count: jest.Mock };
     workSchedule: {
       findMany: jest.Mock;
       findUnique: jest.Mock;
@@ -43,6 +43,7 @@ describe('AttendanceSchedulesService', () => {
       findMany: jest.Mock;
       findUnique: jest.Mock;
       create: jest.Mock;
+      createMany: jest.Mock;
       delete: jest.Mock;
     };
   };
@@ -57,7 +58,10 @@ describe('AttendanceSchedulesService', () => {
       });
     prisma = {
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
-      branch: { findUnique: jest.fn().mockResolvedValue({ isActive: true }) },
+      branch: {
+        findUnique: jest.fn().mockResolvedValue({ isActive: true }),
+        count: jest.fn().mockResolvedValue(1),
+      },
       workSchedule: {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue({ branchId: BRANCH_ID }),
@@ -71,6 +75,7 @@ describe('AttendanceSchedulesService', () => {
         create: jest.fn(({ data }: { data: Record<string, unknown> }) =>
           Promise.resolve({ id: ID, ...data }),
         ),
+        createMany: jest.fn().mockResolvedValue({ count: 5 }),
         delete: jest.fn(),
       },
     };
@@ -181,5 +186,50 @@ describe('AttendanceSchedulesService', () => {
       ForbiddenException,
     );
     expect(prisma.holiday.delete).not.toHaveBeenCalled();
+  });
+
+  describe('applyOfficialHolidays', () => {
+    it('adds the LFT days of the year, keeping the dates a branch has', async () => {
+      const result = await service.applyOfficialHolidays(
+        { year: 2027, branchIds: [BRANCH_ID] },
+        actor,
+      );
+      const { data, skipDuplicates } = prisma.holiday.createMany.mock
+        .calls[0][0] as {
+        data: { date: Date; name: string; branchId: string }[];
+        skipDuplicates: boolean;
+      };
+      expect(skipDuplicates).toBe(true);
+      expect(data.map((d) => d.date.toISOString().slice(0, 10))).toEqual([
+        '2027-01-01',
+        '2027-02-01',
+        '2027-03-15',
+        '2027-05-01',
+        '2027-09-16',
+        '2027-11-15',
+        '2027-12-25',
+      ]);
+      expect(result).toEqual({ created: 5, skipped: 2 });
+    });
+
+    it('refuses a branch the actor does not belong to (403)', async () => {
+      await expect(
+        service.applyOfficialHolidays(
+          { year: 2027, branchIds: [BRANCH_ID, OTHER_BRANCH_ID] },
+          actor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.holiday.createMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses an inactive branch (404)', async () => {
+      prisma.branch.count.mockResolvedValue(0);
+      await expect(
+        service.applyOfficialHolidays(
+          { year: 2027, branchIds: [BRANCH_ID] },
+          actor,
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 });

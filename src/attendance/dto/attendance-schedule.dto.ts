@@ -1,6 +1,8 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsInt,
@@ -128,4 +130,23 @@ export class FindHolidaysDto {
   @Min(2000)
   @Max(2100)
   year?: number;
+}
+
+/** Year of the LFT catalog (art. 74). */
+export class OfficialHolidaysQueryDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(2000)
+  @Max(2100)
+  year!: number;
+}
+
+/** Copies the LFT mandatory rest days of a year into several branches. */
+export class ApplyOfficialHolidaysDto extends OfficialHolidaysQueryDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Elige al menos una sucursal' })
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  branchIds!: string[];
 }
