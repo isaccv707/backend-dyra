@@ -1,4 +1,5 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
+import { SpanishValidationPipe } from './common/utils/spanish-validation.pipe';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { Application } from 'express';
 import helmet from 'helmet';
@@ -48,7 +49,7 @@ export function configureApp(app: INestApplication) {
     credentials: true,
   });
   app.useGlobalPipes(
-    new ValidationPipe({
+    new SpanishValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
     }),
