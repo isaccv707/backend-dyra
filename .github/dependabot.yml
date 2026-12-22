@@ -6,6 +6,10 @@ updates:
       interval: weekly
     target-branch: dev
     open-pull-requests-limit: 5
+    ignore:
+      # NestJS 12 packages are ESM-only; upgrade them together as one migration.
+      - dependency-name: '@nestjs/*'
+        update-types: ['version-update:semver-major']
     groups:
       security:
         applies-to: security-updates
