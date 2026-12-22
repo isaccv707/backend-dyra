@@ -157,7 +157,11 @@ export class WorkAssignmentInputDto {
   @IsUUID()
   scheduleId?: string | null;
 
-  /** Día local desde el que aplica (YYYY-MM-DD). Por defecto hoy; no puede ser pasado. */
+  /**
+   * Día local desde el que aplica (YYYY-MM-DD). Por defecto hoy; hasta 31 días
+   * atrás (recalcula retardos y faltas de esos días) y reemplaza las
+   * asignaciones que empezaban ese día o después.
+   */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
   effectiveFrom?: string;

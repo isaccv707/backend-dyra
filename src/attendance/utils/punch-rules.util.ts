@@ -3,6 +3,9 @@ import {
   MAX_ACCURACY_M,
   MAX_ACCURACY_TOLERANCE_M,
   MAX_CLOCK_SKEW_MS,
+  MAX_TRAVEL_SPEED_MPS,
+  MIN_PLAUSIBLE_ACCURACY_M,
+  MIN_TRAVEL_CHECK_M,
 } from '../attendance.constants';
 import { distanceInMeters } from './geo.util';
 
@@ -31,6 +34,13 @@ export interface PunchReading {
   clientTimestamp?: Date | null;
 }
 
+/** Previous punch of the user with coordinates (for impossible travel). */
+export interface PreviousReading {
+  latitude: number;
+  longitude: number;
+  recordedAt: Date;
+}
+
 export interface LocationContext {
   mode: DayWorkMode;
   /** Branch center (if configured) + active BRANCH_SITE zones. */
@@ -39,6 +49,8 @@ export interface LocationContext {
   remoteBases: GeoZone[];
   /** Remote punches must fall inside a remote base (when the user has one). */
   remoteRequiresBase: boolean;
+  /** Latest earlier punch of the user that carried a location. */
+  previous?: PreviousReading | null;
 }
 
 export interface LocationCheck {
@@ -95,11 +107,33 @@ function matchZones(zones: GeoZone[], reading: PunchReading): ZoneMatch {
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
 /**
+ * Whether the reading looks simulated: an accuracy no real device reports, or
+ * a jump from the previous punch faster than any commute. A browser cannot
+ * prove a location is real; this only catches the obvious cases.
+ */
+export function isSuspiciousReading(
+  reading: PunchReading,
+  previous: PreviousReading | null | undefined,
+  now: Date,
+): boolean {
+  if (reading.accuracyM < MIN_PLAUSIBLE_ACCURACY_M) return true;
+  if (!previous) return false;
+  const distanceM = distanceInMeters(previous, reading);
+  if (distanceM < MIN_TRAVEL_CHECK_M) return false;
+  const seconds = Math.max(
+    (now.getTime() - previous.recordedAt.getTime()) / 1000,
+    1,
+  );
+  return distanceM / seconds > MAX_TRAVEL_SPEED_MPS;
+}
+
+/**
  * Compares a reading with the authorized zones of the day. Never rejects:
  * anything odd is returned as flags so a supervisor can review it.
  * - ONSITE: inside the branch center or one of its sites, else OUTSIDE_GEOFENCE.
  * - REMOTE: anywhere is fine; with `remoteRequiresBase` and at least one remote
  *   base, outside every base and branch zone → OUTSIDE_GEOFENCE.
+ * - Any mode: implausible reading → SUSPICIOUS_LOCATION (see isSuspiciousReading).
  */
 export function evaluateLocation(
   context: LocationContext,
@@ -128,6 +162,10 @@ export function evaluateLocation(
 
   if (reading.accuracyM > MAX_ACCURACY_M) {
     flags.push(AttendanceFlag.LOW_ACCURACY);
+  }
+
+  if (isSuspiciousReading(reading, context.previous, now)) {
+    flags.push(AttendanceFlag.SUSPICIOUS_LOCATION);
   }
 
   if (

@@ -7012,9 +7012,9 @@
             "schema": {
               "type": "string",
               "enum": [
+                "REJECTED",
                 "CANCELLED",
                 "PENDING",
-                "REJECTED",
                 "IN_TRANSIT",
                 "COMPLETED"
               ]
@@ -8311,9 +8311,9 @@
             "schema": {
               "type": "string",
               "enum": [
+                "REJECTED",
                 "CANCELLED",
                 "PENDING",
-                "REJECTED",
                 "IN_TRANSIT",
                 "COMPLETED"
               ]
@@ -12780,6 +12780,84 @@
           }
         ],
         "summary": "Registrar día feriado",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/attendance/holidays/official": {
+      "get": {
+        "description": "Días de descanso obligatorio del art. 74 de la Ley Federal del Trabajo para el año. No incluye jornadas electorales.",
+        "operationId": "AttendanceSchedulesController_findOfficialHolidays",
+        "parameters": [
+          {
+            "name": "year",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "minimum": 2000,
+              "maximum": 2100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OfficialHolidayDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Feriados oficiales (LFT)",
+        "tags": [
+          "attendance"
+        ]
+      },
+      "post": {
+        "description": "Registra los feriados de la LFT del año en las sucursales indicadas; las fechas que ya tenga una sucursal se conservan.",
+        "operationId": "AttendanceSchedulesController_applyOfficialHolidays",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyOfficialHolidaysDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedOfficialHolidaysDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Aplicar feriados oficiales a sucursales",
         "tags": [
           "attendance"
         ]
@@ -17625,7 +17703,8 @@
         "enum": [
           "VALID",
           "FLAGGED",
-          "ADJUSTED"
+          "ADJUSTED",
+          "REJECTED"
         ]
       },
       "AttendanceSource": {
@@ -17641,7 +17720,8 @@
           "OUTSIDE_GEOFENCE",
           "LOW_ACCURACY",
           "CLOCK_SKEW",
-          "MISSING_EVIDENCE"
+          "MISSING_EVIDENCE",
+          "SUSPICIOUS_LOCATION"
         ]
       },
       "AttendanceRefDto": {
@@ -18623,15 +18703,15 @@
           "recordedAt": {
             "type": "string"
           },
+          "reject": {
+            "type": "boolean"
+          },
           "reason": {
             "type": "string",
             "minLength": 5,
             "maxLength": 500
           }
-        },
-        "required": [
-          "reason"
-        ]
+        }
       },
       "AttendanceZoneDto": {
         "type": "object",
@@ -19231,6 +19311,60 @@
           "name"
         ]
       },
+      "OfficialHolidayDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "name"
+        ]
+      },
+      "ApplyOfficialHolidaysDto": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "number",
+            "minimum": 2000,
+            "maximum": 2100
+          },
+          "branchIds": {
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "year",
+          "branchIds"
+        ]
+      },
+      "AppliedOfficialHolidaysDto": {
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "number"
+          },
+          "skipped": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "created",
+          "skipped"
+        ]
+      },
       "DeletedIdDto": {
         "type": "object",
         "properties": {
@@ -19281,6 +19415,9 @@
             "type": "string"
           },
           "requestedAt": {
+            "type": "string"
+          },
+          "requestedEndAt": {
             "type": "string"
           },
           "targetRecordId": {

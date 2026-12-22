@@ -24,8 +24,15 @@ import {
   CreateManualAttendanceDto,
 } from '../dto/manual-attendance.dto';
 import { PunchAttendanceDto } from '../dto/punch-attendance.dto';
-import { ATTENDANCE_RECORD_INCLUDE } from '../attendance.shared';
-import { ATTENDANCE_PHOTO_FOLDER, MAX_SHIFT_MS } from '../attendance.constants';
+import {
+  ATTENDANCE_RECORD_INCLUDE,
+  COUNTED_RECORD,
+} from '../attendance.shared';
+import {
+  ATTENDANCE_PHOTO_FOLDER,
+  MAX_SHIFT_MS,
+  MIN_PUNCH_GAP_MS,
+} from '../attendance.constants';
 import {
   branchCenterZone,
   evaluateLocation,
@@ -40,6 +47,7 @@ import {
 import { resolveDayMode } from '../utils/day-mode.util';
 import { checkEvidence, EvidenceKind } from '../utils/evidence.util';
 import { toLocalDate } from '../utils/work-sessions.util';
+import { BUSINESS_TIMEZONE } from 'src/tickets/constants/business-hours';
 import {
   AttendanceContextService,
   toGeoZone,
@@ -66,15 +74,37 @@ const EVIDENCE_LABEL: Record<EvidenceKind, string> = {
   note: 'un comentario',
 };
 
-/** What an approved PUNCH_CORRECTION request asks for. */
-export interface ApprovedCorrection {
-  requestId: string;
+/** What a PUNCH_CORRECTION request asks for (before or after approval). */
+export interface CorrectionRequest {
   userId: string;
-  branchId: string;
   punchType: AttendanceType;
   requestedAt: Date;
+  /** Whole forgotten shift: CHECK_OUT at this time (punchType is CHECK_IN). */
+  requestedEndAt: Date | null;
   targetRecordId: string | null;
+}
+
+/** An approved PUNCH_CORRECTION request, ready to apply. */
+export interface ApprovedCorrection extends CorrectionRequest {
+  requestId: string;
+  branchId: string;
   reason: string;
+}
+
+const NO_OPEN_CHECK_IN =
+  'Antes de esa hora no tienes una entrada abierta. Si también olvidaste la entrada, solicita la jornada completa (entrada y salida).';
+const SHIFT_OVERLAPS =
+  'Ya tienes checadas en ese horario: corrige esas checadas en lugar de solicitar la jornada completa';
+const MOVE_OUT_OF_ORDER =
+  'La nueva hora debe quedar entre la checada anterior y la siguiente del usuario';
+
+/** Seconds left before the user may punch again (0 = now). */
+export function punchCooldownMs(last: PunchRef | null, now: Date) {
+  if (!last) return 0;
+  return Math.max(
+    0,
+    last.recordedAt.getTime() + MIN_PUNCH_GAP_MS - now.getTime(),
+  );
 }
 
 export type AttendanceDayState = 'OFF' | 'WORKING' | 'ON_BREAK' | 'FINISHED';
@@ -100,10 +130,10 @@ export class AttendancePunchService {
     const today = toLocalDate(now);
     const branchIds = user.branches.map((b) => b.id);
 
-    const [last, lastCheckIn, branches, assignment, remoteBases] =
+    const [last, lastCheckIn, branches, assignment, remoteBases, self] =
       await Promise.all([
         this.prisma.attendanceRecord.findFirst({
-          where: { userId: user.id },
+          where: { userId: user.id, ...COUNTED_RECORD },
           orderBy: { recordedAt: 'desc' },
           include: ATTENDANCE_RECORD_INCLUDE,
         }),
@@ -118,6 +148,10 @@ export class AttendancePunchService {
         }),
         this.context.findAssignment(user.id, today),
         this.context.findRemoteBases(user.id),
+        this.prisma.user.findUnique({
+          where: { id: user.id },
+          select: { primaryBranchId: true },
+        }),
       ]);
 
     const ids = branches.map((b) => b.id);
@@ -127,6 +161,7 @@ export class AttendancePunchService {
     ]);
 
     const state = punchState(last, lastCheckIn, now);
+    const cooldownMs = punchCooldownMs(last, now);
     const finishedToday =
       last?.type === AttendanceType.CHECK_OUT &&
       toLocalDate(last.recordedAt) === today;
@@ -147,6 +182,10 @@ export class AttendancePunchService {
       dayState,
       lastRecord: last,
       openSince: state.openSince,
+      /** Home branch: where the check-in screen punches by default. */
+      primaryBranchId: self?.primaryBranchId ?? null,
+      /** Earliest instant of the next punch (MIN_PUNCH_GAP_MS after the last). */
+      nextPunchAt: cooldownMs > 0 ? new Date(now.getTime() + cooldownMs) : null,
       workMode: assignment?.workMode ?? WorkMode.ONSITE,
       remoteWeekdays: assignment?.remoteWeekdays ?? [],
       todayMode: resolveDayMode(assignment, today),
@@ -174,12 +213,14 @@ export class AttendancePunchService {
 
     const now = new Date();
     const today = toLocalDate(now);
-    const [policy, sites, remoteBases, assignment] = await Promise.all([
-      this.context.getPolicy(branch.id),
-      this.context.findBranchSites([branch.id]),
-      this.context.findRemoteBases(user.id),
-      this.context.findAssignment(user.id, today),
-    ]);
+    const [policy, sites, remoteBases, assignment, previous] =
+      await Promise.all([
+        this.context.getPolicy(branch.id),
+        this.context.findBranchSites([branch.id]),
+        this.context.findRemoteBases(user.id),
+        this.context.findAssignment(user.id, today),
+        this.findLastLocatedPunch(user.id),
+      ]);
     const mode = resolveDayMode(assignment, today);
 
     const center = branchCenterZone(branch);
@@ -196,6 +237,7 @@ export class AttendancePunchService {
         branchZones,
         remoteBases: remoteBases.map(toGeoZone),
         remoteRequiresBase: policy.remoteRequiresBase,
+        previous,
       },
       { ...dto, clientTimestamp },
       now,
@@ -223,7 +265,7 @@ export class AttendancePunchService {
 
         const [last, lastCheckIn] = await Promise.all([
           tx.attendanceRecord.findFirst({
-            where: { userId: user.id },
+            where: { userId: user.id, ...COUNTED_RECORD },
             orderBy: { recordedAt: 'desc' },
             select: { type: true, recordedAt: true },
           }),
@@ -232,6 +274,12 @@ export class AttendancePunchService {
         const state = punchState(last, lastCheckIn, now);
         if (!state.allowedTypes.includes(dto.type)) {
           throw new ConflictException(sequenceErrorMessage(dto.type, state));
+        }
+        const cooldownMs = punchCooldownMs(last, now);
+        if (cooldownMs > 0) {
+          throw new ConflictException(
+            `Acabas de checar. Espera ${Math.ceil(cooldownMs / 1000)} s para registrar la siguiente checada.`,
+          );
         }
 
         return tx.attendanceRecord.create({
@@ -289,7 +337,10 @@ export class AttendancePunchService {
           recordedAt,
         );
         if (!fitsBetween(prev, dto.type, recordedAt, next)) {
-          throw new ConflictException(SEQUENCE_ERROR);
+          throw (
+            sameTypeConflict(dto.type, recordedAt, prev, next) ??
+            new ConflictException(SEQUENCE_ERROR)
+          );
         }
 
         return tx.attendanceRecord.create({
@@ -311,6 +362,11 @@ export class AttendancePunchService {
     }
   }
 
+  /**
+   * Supervisor review: approve (VALID, reason optional), correct the time
+   * (ADJUSTED) or reject (REJECTED: kept for the audit, out of the sequence
+   * and reports). Restoring a rejected punch must fit the sequence again.
+   */
   async adjust(id: string, dto: AdjustAttendanceDto, user: RequestUser) {
     const record = await this.prisma.attendanceRecord.findUnique({
       where: { id },
@@ -321,54 +377,83 @@ export class AttendancePunchService {
       throw new ForbiddenException('No puedes revisar tus propias checadas');
     }
 
+    const reason = dto.reason?.trim() || null;
+    if (dto.reject && dto.recordedAt) {
+      throw new BadRequestException(
+        'Una checada rechazada no lleva una hora nueva',
+      );
+    }
+    if ((dto.reject || dto.recordedAt) && !reason) {
+      throw new BadRequestException(
+        dto.reject
+          ? 'Indica el motivo del rechazo'
+          : 'Indica el motivo de la corrección',
+      );
+    }
+
     const review = {
       adjustedById: user.id,
       adjustedAt: new Date(),
-      adjustmentReason: dto.reason.trim(),
+      adjustmentReason: reason ?? record.adjustmentReason,
     };
+    const wasRejected = record.status === AttendanceStatus.REJECTED;
 
-    if (!dto.recordedAt) {
+    if (dto.reject) {
       return this.prisma.attendanceRecord.update({
         where: { id },
-        data: {
-          ...review,
-          status:
-            record.status === AttendanceStatus.ADJUSTED
-              ? AttendanceStatus.ADJUSTED
-              : AttendanceStatus.VALID,
-        },
+        data: { ...review, status: AttendanceStatus.REJECTED },
         include: ATTENDANCE_RECORD_INCLUDE,
       });
     }
 
-    const recordedAt = new Date(dto.recordedAt);
-    this.assertNotFuture(recordedAt);
+    const recordedAt = dto.recordedAt
+      ? new Date(dto.recordedAt)
+      : record.recordedAt;
+    if (dto.recordedAt) this.assertNotFuture(recordedAt);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockUser(tx, record.userId);
-        const { prev, next } = await this.findNeighbors(
-          tx,
-          record.userId,
-          record.recordedAt,
-          id,
-        );
-        const keepsOrder =
-          (!prev || prev.recordedAt < recordedAt) &&
-          (!next || recordedAt < next.recordedAt);
-        if (!keepsOrder) {
-          throw new ConflictException(
-            'La nueva hora debe quedar entre la checada anterior y la siguiente del usuario',
+        if (wasRejected) {
+          // Back into the sequence: it must fit where it lands.
+          const { prev, next } = await this.findNeighbors(
+            tx,
+            record.userId,
+            recordedAt,
+            id,
           );
+          if (!fitsBetween(prev, record.type, recordedAt, next)) {
+            throw new ConflictException(
+              'No se puede restaurar: la checada ya no encaja con las entradas, pausas y salidas del usuario',
+            );
+          }
+        } else if (dto.recordedAt) {
+          const { prev, next } = await this.findNeighbors(
+            tx,
+            record.userId,
+            record.recordedAt,
+            id,
+          );
+          const keepsOrder =
+            (!prev || prev.recordedAt < recordedAt) &&
+            (!next || recordedAt < next.recordedAt);
+          if (!keepsOrder) throw new ConflictException(MOVE_OUT_OF_ORDER);
         }
 
+        const moved = !!dto.recordedAt;
         return tx.attendanceRecord.update({
           where: { id },
           data: {
             ...review,
-            recordedAt,
-            originalRecordedAt: record.originalRecordedAt ?? record.recordedAt,
-            status: AttendanceStatus.ADJUSTED,
+            ...(moved && {
+              recordedAt,
+              originalRecordedAt:
+                record.originalRecordedAt ?? record.recordedAt,
+            }),
+            status:
+              moved || record.originalRecordedAt
+                ? AttendanceStatus.ADJUSTED
+                : AttendanceStatus.VALID,
           },
           include: ATTENDANCE_RECORD_INCLUDE,
         });
@@ -379,29 +464,27 @@ export class AttendancePunchService {
   }
 
   /**
-   * Applies an approved PUNCH_CORRECTION inside the caller's transaction:
-   * moves the target punch (ADJUSTED, keeps the original time) or creates the
-   * forgotten one (MANUAL). Same sequence rules as `adjust` / `createManual`.
+   * Throws a 409 with the reason when the correction no longer fits the user's
+   * punches: on filing (so the user learns it right away) and on approval.
+   * Moving a punch must keep it between its neighbours; a forgotten punch must
+   * fit the sequence; a whole shift needs a free window and a valid boundary.
    */
-  async applyCorrection(
-    tx: Prisma.TransactionClient,
-    correction: ApprovedCorrection,
-    approver: RequestUser,
+  async assertCorrectionFits(
+    db: PrismaService | Prisma.TransactionClient,
+    correction: CorrectionRequest,
   ) {
-    const { requestedAt, userId } = correction;
-    this.assertNotFuture(requestedAt);
-    await this.lockUser(tx, userId);
-    const reason = `Solicitud aprobada: ${correction.reason}`;
+    const { userId, requestedAt, requestedEndAt } = correction;
 
     if (correction.targetRecordId) {
-      const record = await tx.attendanceRecord.findUnique({
+      const record = await db.attendanceRecord.findUnique({
         where: { id: correction.targetRecordId },
+        select: { id: true, userId: true, recordedAt: true },
       });
       if (!record || record.userId !== userId) {
         throw new ConflictException('La checada a corregir ya no existe');
       }
       const { prev, next } = await this.findNeighbors(
-        tx,
+        db,
         userId,
         record.recordedAt,
         record.id,
@@ -409,42 +492,133 @@ export class AttendancePunchService {
       const keepsOrder =
         (!prev || prev.recordedAt < requestedAt) &&
         (!next || requestedAt < next.recordedAt);
-      if (!keepsOrder) {
-        throw new ConflictException(
-          'La nueva hora debe quedar entre la checada anterior y la siguiente del usuario',
-        );
+      if (!keepsOrder) throw new ConflictException(MOVE_OUT_OF_ORDER);
+      return;
+    }
+
+    if (requestedEndAt) {
+      const inside = await db.attendanceRecord.count({
+        where: {
+          userId,
+          ...COUNTED_RECORD,
+          recordedAt: { gte: requestedAt, lte: requestedEndAt },
+        },
+      });
+      if (inside > 0) throw new ConflictException(SHIFT_OVERLAPS);
+      const [{ prev }, { next }] = await Promise.all([
+        this.findNeighbors(db, userId, requestedAt),
+        this.findNeighbors(db, userId, requestedEndAt),
+      ]);
+      const checkIn = {
+        type: AttendanceType.CHECK_IN,
+        recordedAt: requestedAt,
+      };
+      const checkOut = {
+        type: AttendanceType.CHECK_OUT,
+        recordedAt: requestedEndAt,
+      };
+      if (
+        !fitsBetween(prev, AttendanceType.CHECK_IN, requestedAt, checkOut) ||
+        !fitsBetween(checkIn, AttendanceType.CHECK_OUT, requestedEndAt, next)
+      ) {
+        throw new ConflictException(SEQUENCE_ERROR);
       }
-      return tx.attendanceRecord.update({
-        where: { id: record.id },
+      return;
+    }
+
+    const { prev, next } = await this.findNeighbors(db, userId, requestedAt);
+    if (!fitsBetween(prev, correction.punchType, requestedAt, next)) {
+      const opensSession = correction.punchType === AttendanceType.CHECK_IN;
+      throw new ConflictException(
+        !opensSession &&
+          !fitsBetween(prev, correction.punchType, requestedAt, null)
+          ? NO_OPEN_CHECK_IN
+          : SEQUENCE_ERROR,
+      );
+    }
+  }
+
+  /**
+   * Applies an approved PUNCH_CORRECTION inside the caller's transaction:
+   * moves the target punch (ADJUSTED, keeps the original time) or creates the
+   * forgotten punch, or the check-in and check-out of a forgotten shift
+   * (MANUAL). Same sequence rules as `adjust` / `createManual`.
+   */
+  async applyCorrection(
+    tx: Prisma.TransactionClient,
+    correction: ApprovedCorrection,
+    approver: RequestUser,
+  ) {
+    const { requestedAt, requestedEndAt, userId } = correction;
+    this.assertNotFuture(requestedEndAt ?? requestedAt);
+    await this.lockUser(tx, userId);
+    await this.assertCorrectionFits(tx, correction);
+    const reason = `Solicitud aprobada: ${correction.reason}`;
+
+    if (correction.targetRecordId) {
+      const record = await tx.attendanceRecord.findUniqueOrThrow({
+        where: { id: correction.targetRecordId },
+      });
+      return [
+        await tx.attendanceRecord.update({
+          where: { id: record.id },
+          data: {
+            recordedAt: requestedAt,
+            originalRecordedAt: record.originalRecordedAt ?? record.recordedAt,
+            status: AttendanceStatus.ADJUSTED,
+            adjustedById: approver.id,
+            adjustedAt: new Date(),
+            adjustmentReason: reason,
+            requestId: correction.requestId,
+          },
+        }),
+      ];
+    }
+
+    const manual = (type: AttendanceType, recordedAt: Date) =>
+      tx.attendanceRecord.create({
         data: {
-          recordedAt: requestedAt,
-          originalRecordedAt: record.originalRecordedAt ?? record.recordedAt,
-          status: AttendanceStatus.ADJUSTED,
-          adjustedById: approver.id,
-          adjustedAt: new Date(),
+          type,
+          source: AttendanceSource.MANUAL,
+          status: AttendanceStatus.VALID,
+          recordedAt,
+          userId,
+          branchId: correction.branchId,
+          createdById: approver.id,
           adjustmentReason: reason,
           requestId: correction.requestId,
         },
       });
-    }
 
-    const { prev, next } = await this.findNeighbors(tx, userId, requestedAt);
-    if (!fitsBetween(prev, correction.punchType, requestedAt, next)) {
-      throw new ConflictException(SEQUENCE_ERROR);
+    if (requestedEndAt) {
+      return [
+        await manual(AttendanceType.CHECK_IN, requestedAt),
+        await manual(AttendanceType.CHECK_OUT, requestedEndAt),
+      ];
     }
-    return tx.attendanceRecord.create({
-      data: {
-        type: correction.punchType,
-        source: AttendanceSource.MANUAL,
-        status: AttendanceStatus.VALID,
-        recordedAt: requestedAt,
+    return [await manual(correction.punchType, requestedAt)];
+  }
+
+  /** Latest punch of the user that carried a location (DEVICE punches). */
+  private async findLastLocatedPunch(userId: string) {
+    const [r] = await this.prisma.attendanceRecord.findMany({
+      where: {
         userId,
-        branchId: correction.branchId,
-        createdById: approver.id,
-        adjustmentReason: reason,
-        requestId: correction.requestId,
+        ...COUNTED_RECORD,
+        latitude: { not: null },
+        longitude: { not: null },
       },
+      orderBy: { recordedAt: 'desc' },
+      take: 1,
+      select: { latitude: true, longitude: true, recordedAt: true },
     });
+    return r && r.latitude !== null && r.longitude !== null
+      ? {
+          latitude: r.latitude,
+          longitude: r.longitude,
+          recordedAt: r.recordedAt,
+        }
+      : null;
   }
 
   /** Latest CHECK_IN of the user (start of the possibly open session). */
@@ -453,7 +627,7 @@ export class AttendancePunchService {
     userId: string,
   ) {
     return db.attendanceRecord.findFirst({
-      where: { userId, type: AttendanceType.CHECK_IN },
+      where: { userId, type: AttendanceType.CHECK_IN, ...COUNTED_RECORD },
       orderBy: { recordedAt: 'desc' },
       select: { type: true, recordedAt: true },
     });
@@ -465,16 +639,17 @@ export class AttendancePunchService {
   }
 
   private async findNeighbors(
-    tx: Prisma.TransactionClient,
+    tx: PrismaService | Prisma.TransactionClient,
     userId: string,
     at: Date,
     excludeId?: string,
   ) {
     const base = {
       userId,
+      ...COUNTED_RECORD,
       ...(excludeId && { id: { not: excludeId } }),
     };
-    const select = { type: true, recordedAt: true } as const;
+    const select = { id: true, type: true, recordedAt: true } as const;
     const [prev, next] = await Promise.all([
       tx.attendanceRecord.findFirst({
         where: { ...base, recordedAt: { lt: at } },
@@ -524,6 +699,45 @@ export class AttendancePunchService {
       throw new BadRequestException('La checada no puede estar en el futuro');
     }
   }
+}
+
+const TYPE_ARTICLE: Record<AttendanceType, string> = {
+  CHECK_IN: 'una entrada',
+  CHECK_OUT: 'una salida',
+  BREAK_START: 'un inicio de pausa',
+  BREAK_END: 'un fin de pausa',
+};
+
+/**
+ * A manual punch that collides with a neighbour of the same type in the same
+ * session (an entry at 09:00 when the user checked in at 13:03): the fix is to
+ * move that punch, so the 409 names it for the UI to offer the adjustment.
+ */
+export function sameTypeConflict(
+  type: AttendanceType,
+  at: Date,
+  prev: (PunchRef & { id: string }) | null,
+  next: (PunchRef & { id: string }) | null,
+): ConflictException | null {
+  const near = (r: PunchRef) =>
+    Math.abs(r.recordedAt.getTime() - at.getTime()) <= MAX_SHIFT_MS;
+  const record = [next, prev].find((r) => r && r.type === type && near(r));
+  if (!record) return null;
+  const time = new Intl.DateTimeFormat('es-MX', {
+    timeZone: BUSINESS_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(record.recordedAt);
+  return new ConflictException({
+    statusCode: 409,
+    error: 'Conflict',
+    message: `El usuario ya tiene ${TYPE_ARTICLE[type]} a las ${time}; corrige la hora de esa checada en lugar de registrar otra`,
+    conflictRecord: {
+      id: record.id,
+      type: record.type,
+      recordedAt: record.recordedAt,
+    },
+  });
 }
 
 /**

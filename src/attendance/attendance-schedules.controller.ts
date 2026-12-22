@@ -19,18 +19,23 @@ import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
 import { Permissions } from 'src/auth/decorators/permissions.decorator';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import {
+  ApplyOfficialHolidaysDto,
   CreateHolidayDto,
   CreateWorkScheduleDto,
   FindHolidaysDto,
   FindWorkSchedulesDto,
+  OfficialHolidaysQueryDto,
   UpdateWorkScheduleDto,
 } from './dto/attendance-schedule.dto';
 import {
+  AppliedOfficialHolidaysDto,
   DeletedIdDto,
+  OfficialHolidayDto,
   HolidayResponseDto,
   WorkScheduleResponseDto,
 } from './dto/attendance-response.dto';
 import { AttendanceSchedulesService } from './services/attendance-schedules.service';
+import { officialHolidays } from './utils/official-holidays.util';
 
 /** Shift templates and holidays of the branches. */
 @ApiTags('attendance')
@@ -107,6 +112,33 @@ export class AttendanceSchedulesController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.schedules.createHoliday(dto, user);
+  }
+
+  @ApiOperation({
+    summary: 'Feriados oficiales (LFT)',
+    description:
+      'Días de descanso obligatorio del art. 74 de la Ley Federal del Trabajo para el año. No incluye jornadas electorales.',
+  })
+  @ApiResponse({ status: 200, type: [OfficialHolidayDto] })
+  @Permissions('attendance:configure')
+  @Get('holidays/official')
+  findOfficialHolidays(@Query() dto: OfficialHolidaysQueryDto) {
+    return officialHolidays(dto.year);
+  }
+
+  @ApiOperation({
+    summary: 'Aplicar feriados oficiales a sucursales',
+    description:
+      'Registra los feriados de la LFT del año en las sucursales indicadas; las fechas que ya tenga una sucursal se conservan.',
+  })
+  @ApiResponse({ status: 201, type: AppliedOfficialHolidaysDto })
+  @Permissions('attendance:configure')
+  @Post('holidays/official')
+  applyOfficialHolidays(
+    @Body() dto: ApplyOfficialHolidaysDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.schedules.applyOfficialHolidays(dto, user);
   }
 
   @ApiOperation({ summary: 'Eliminar día feriado' })

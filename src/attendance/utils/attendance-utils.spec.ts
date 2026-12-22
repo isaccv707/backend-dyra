@@ -1,3 +1,4 @@
+import { officialHolidays } from './official-holidays.util';
 import { AttendanceType } from '@prisma/client';
 import { resolveRange } from '../attendance.shared';
 import { distanceInMeters } from './geo.util';
@@ -455,6 +456,23 @@ describe('resolveRange', () => {
     );
     expect(() => resolveRange('2026-01-01', '2026-11-01', now)).toThrow(
       'El rango no puede ser mayor a 93 días',
+    );
+  });
+});
+
+describe('officialHolidays', () => {
+  it('adds the transmission of power only every six years', () => {
+    const names2030 = officialHolidays(2030).map((h) => h.date);
+    expect(names2030).toContain('2030-10-01');
+    expect(officialHolidays(2027).map((h) => h.date)).not.toContain(
+      '2027-10-01',
+    );
+  });
+
+  it('moves the Monday holidays (2026: Feb 2, Mar 16, Nov 16)', () => {
+    const dates = officialHolidays(2026).map((h) => h.date);
+    expect(dates).toEqual(
+      expect.arrayContaining(['2026-02-02', '2026-03-16', '2026-11-16']),
     );
   });
 });

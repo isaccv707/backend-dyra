@@ -11,6 +11,7 @@ import {
   AttendanceRequestStatus,
   AttendanceRequestType,
   AttendanceReviewerRole,
+  AttendanceType,
   Prisma,
 } from '@prisma/client';
 import { isUUID } from 'class-validator';
@@ -33,6 +34,7 @@ import {
   MAX_PENDING_REQUESTS,
   MAX_REQUEST_FUTURE_DAYS,
   MAX_REQUEST_PAST_DAYS,
+  MAX_SHIFT_MS,
 } from '../attendance.constants';
 import {
   ApproveAttendanceRequestDto,
@@ -48,6 +50,7 @@ import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
 import { LEAVE_TYPES } from '../utils/day-metrics.util';
 import { toLocalDate } from '../utils/work-sessions.util';
 import { AttendancePunchService } from './attendance-punch.service';
+import { AttendanceQueryService } from './attendance-query.service';
 
 const REF = { select: { id: true, name: true } } as const;
 
@@ -121,7 +124,16 @@ interface ResolvedDates {
   dateFrom: string;
   dateTo: string;
   requestedAt: Date | null;
+  requestedEndAt: Date | null;
 }
+
+const NO_REVIEWER =
+  'Nadie puede revisar tu solicitud: no tienes jefe directo y no hay otra persona con permiso para aprobar en esta sucursal. Pide que te asignen un jefe en el organigrama.';
+
+const NOTHING_LATE =
+  'Ese día no tienes un retardo ni una salida anticipada que justificar';
+const NOTHING_ABSENT =
+  'Ese día no tienes una falta que justificar (no tenías turno o sí registraste checadas)';
 
 /**
  * Self-service requests (corrections, justifications, leaves) and their review
@@ -134,6 +146,7 @@ export class AttendanceRequestsService {
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
     private readonly punches: AttendancePunchService,
+    private readonly query: AttendanceQueryService,
   ) {}
 
   /** Signature to upload one private image; the public_id is chosen here. */
@@ -159,6 +172,17 @@ export class AttendanceRequestsService {
       dto.type === AttendanceRequestType.PUNCH_CORRECTION
         ? await this.resolveCorrection(dto, user)
         : this.resolveDays(dto);
+    if (dto.type === AttendanceRequestType.PUNCH_CORRECTION) {
+      await this.punches.assertCorrectionFits(this.prisma, {
+        userId: user.id,
+        punchType: dto.punchType!,
+        requestedAt: dates.requestedAt!,
+        requestedEndAt: dates.requestedEndAt,
+        targetRecordId: dto.targetRecordId ?? null,
+      });
+    } else {
+      await this.assertSomethingToJustify(dto.type, user.id, dates.dateFrom);
+    }
 
     const pending = await this.prisma.attendanceRequest.count({
       where: { userId: user.id, status: AttendanceRequestStatus.PENDING },
@@ -169,6 +193,9 @@ export class AttendanceRequestsService {
       );
     }
     await this.assertNoOverlap(dto, dates, user.id);
+    if (!(await this.hasReviewer(user.id, dto.branchId))) {
+      throw new ConflictException(NO_REVIEWER);
+    }
 
     try {
       const created = await this.prisma.attendanceRequest.create({
@@ -183,6 +210,7 @@ export class AttendanceRequestsService {
               ? dto.punchType
               : null,
           requestedAt: dates.requestedAt,
+          requestedEndAt: dates.requestedEndAt,
           targetRecordId:
             dto.type === AttendanceRequestType.PUNCH_CORRECTION
               ? (dto.targetRecordId ?? null)
@@ -198,8 +226,58 @@ export class AttendanceRequestsService {
     }
   }
 
+  /**
+   * Own requests; pending ones carry `reviewerAvailable` so the user learns
+   * when nobody can review them (no manager and no other approver).
+   */
   async findMine(dto: FindMyAttendanceRequestsDto, user: RequestUser) {
-    return this.list(dto, { userId: user.id }, user);
+    const page = await this.list(dto, { userId: user.id }, user);
+    const branchIds = [
+      ...new Set(
+        page.data
+          .filter((r) => r.status === AttendanceRequestStatus.PENDING)
+          .map((r) => r.branchId),
+      ),
+    ];
+    const available = new Map<string, boolean>();
+    for (const branchId of branchIds) {
+      available.set(branchId, await this.hasReviewer(user.id, branchId));
+    }
+    return {
+      ...page,
+      data: page.data.map((r) => ({
+        ...r,
+        reviewerAvailable:
+          r.status !== AttendanceRequestStatus.PENDING ||
+          (available.get(r.branchId) ?? true),
+      })),
+    };
+  }
+
+  /**
+   * Whether somebody other than the requester can review: their active direct
+   * manager, or an active user with attendance:approve in the branch (or in
+   * every branch).
+   */
+  private async hasReviewer(userId: string, branchId: string) {
+    const requester = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { manager: { select: { isActive: true } } },
+    });
+    if (requester?.manager?.isActive) return true;
+    const approver = await this.prisma.user.findFirst({
+      where: {
+        id: { not: userId },
+        isActive: true,
+        role: { permissions: { some: { action: 'attendance:approve' } } },
+        OR: [
+          { branches: { some: { id: branchId } } },
+          { branches: { none: {} } },
+        ],
+      },
+      select: { id: true },
+    });
+    return !!approver;
   }
 
   async findAll(dto: FindAttendanceRequestsDto, actor: RequestUser) {
@@ -307,6 +385,13 @@ export class AttendanceRequestsService {
         request.userId,
         request.branchId,
       );
+    } else {
+      // The day may have changed since filing (e.g. a corrected punch).
+      await this.assertSomethingToJustify(
+        request.type,
+        request.userId,
+        dateToDateOnly(request.dateFrom),
+      );
     }
 
     try {
@@ -328,6 +413,7 @@ export class AttendanceRequestsService {
               branchId: request.branchId,
               punchType: request.punchType!,
               requestedAt: request.requestedAt!,
+              requestedEndAt: request.requestedEndAt,
               targetRecordId: request.targetRecordId,
               reason: request.reason,
             },
@@ -473,7 +559,27 @@ export class AttendanceRequestsService {
       );
     }
     const requestedAt = new Date(dto.requestedAt);
-    if (requestedAt.getTime() > Date.now()) {
+    const requestedEndAt = dto.requestedEndAt
+      ? new Date(dto.requestedEndAt)
+      : null;
+    if (requestedEndAt) {
+      if (dto.punchType !== AttendanceType.CHECK_IN || dto.targetRecordId) {
+        throw new BadRequestException(
+          'La jornada completa se solicita con la hora de entrada y la de salida',
+        );
+      }
+      if (requestedEndAt <= requestedAt) {
+        throw new BadRequestException(
+          'La salida debe ser posterior a la entrada',
+        );
+      }
+      if (requestedEndAt.getTime() - requestedAt.getTime() > MAX_SHIFT_MS) {
+        throw new BadRequestException(
+          `Una jornada no puede durar más de ${MAX_SHIFT_MS / 3_600_000} horas`,
+        );
+      }
+    }
+    if ((requestedEndAt ?? requestedAt).getTime() > Date.now()) {
       throw new BadRequestException('La checada no puede estar en el futuro');
     }
     const date = toLocalDate(requestedAt);
@@ -498,11 +604,16 @@ export class AttendanceRequestsService {
         );
       }
     }
-    return { dateFrom: date, dateTo: date, requestedAt };
+    return { dateFrom: date, dateTo: date, requestedAt, requestedEndAt };
   }
 
   private resolveDays(dto: CreateAttendanceRequestDto): ResolvedDates {
-    if (dto.punchType || dto.requestedAt || dto.targetRecordId) {
+    if (
+      dto.punchType ||
+      dto.requestedAt ||
+      dto.requestedEndAt ||
+      dto.targetRecordId
+    ) {
       throw new BadRequestException(
         'Solo las correcciones de checada llevan tipo y hora',
       );
@@ -523,7 +634,12 @@ export class AttendanceRequestsService {
           'No se puede justificar un día que no ha pasado',
         );
       }
-      return { dateFrom, dateTo: dateFrom, requestedAt: null };
+      return {
+        dateFrom,
+        dateTo: dateFrom,
+        requestedAt: null,
+        requestedEndAt: null,
+      };
     }
 
     const dateTo = dto.dateTo ? this.assertRealDate(dto.dateTo) : dateFrom;
@@ -543,7 +659,7 @@ export class AttendanceRequestsService {
         `Solo se puede solicitar hasta ${MAX_REQUEST_FUTURE_DAYS} días adelante`,
       );
     }
-    return { dateFrom, dateTo, requestedAt: null };
+    return { dateFrom, dateTo, requestedAt: null, requestedEndAt: null };
   }
 
   private async assertNoOverlap(
@@ -559,7 +675,24 @@ export class AttendanceRequestsService {
     };
 
     if (dto.type === AttendanceRequestType.PUNCH_CORRECTION) {
-      if (!dto.targetRecordId) return;
+      if (!dto.targetRecordId) {
+        const duplicate = await this.prisma.attendanceRequest.findFirst({
+          where: {
+            ...base,
+            status: AttendanceRequestStatus.PENDING,
+            type: AttendanceRequestType.PUNCH_CORRECTION,
+            targetRecordId: null,
+            punchType: dto.punchType,
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          throw new ConflictException(
+            'Ya hay una corrección pendiente de ese tipo para ese día',
+          );
+        }
+        return;
+      }
       const duplicate = await this.prisma.attendanceRequest.findFirst({
         where: {
           userId,
@@ -589,6 +722,31 @@ export class AttendanceRequestsService {
           ? 'Ya tienes un permiso, vacaciones o incapacidad en esas fechas'
           : 'Ya hay una solicitud igual para ese día',
       );
+    }
+  }
+
+  /**
+   * A late justification needs a late arrival or early leave that day; an
+   * absence justification needs an absence (scheduled day with no punches).
+   */
+  private async assertSomethingToJustify(
+    type: AttendanceRequestType,
+    userId: string,
+    date: string,
+  ) {
+    if (
+      type !== AttendanceRequestType.LATE_JUSTIFICATION &&
+      type !== AttendanceRequestType.ABSENCE_JUSTIFICATION
+    ) {
+      return;
+    }
+    const day = await this.query.evaluateUserDay(userId, date);
+    if (type === AttendanceRequestType.LATE_JUSTIFICATION) {
+      if (!day || (day.status !== 'LATE' && day.earlyLeaveMinutes <= 0)) {
+        throw new BadRequestException(NOTHING_LATE);
+      }
+    } else if (!day || day.status !== 'ABSENT') {
+      throw new BadRequestException(NOTHING_ABSENT);
     }
   }
 

@@ -22,7 +22,8 @@ const DATE_ONLY_MESSAGE = 'La fecha debe tener el formato YYYY-MM-DD';
 
 /**
  * Solicitud propia. Campos por tipo:
- * - PUNCH_CORRECTION: `punchType` + `requestedAt` (+ `targetRecordId` para corregir la hora de una checada existente).
+ * - PUNCH_CORRECTION: `punchType` + `requestedAt` (+ `targetRecordId` para corregir la hora de una checada existente,
+ *   o `requestedEndAt` con `punchType` CHECK_IN para una jornada completa olvidada: entrada y salida).
  * - LATE_JUSTIFICATION / ABSENCE_JUSTIFICATION: `dateFrom` (un día).
  * - PERMISSION / VACATION / SICK_LEAVE: `dateFrom` + `dateTo` (opcional, por defecto el mismo día).
  */
@@ -57,6 +58,14 @@ export class CreateAttendanceRequestDto {
   @IsOptional()
   @IsDateString()
   requestedAt?: string;
+
+  /**
+   * Jornada completa olvidada: hora de salida (ISO 8601). Solo con
+   * `punchType` CHECK_IN y sin `targetRecordId`; máximo 16 h después de la entrada.
+   */
+  @IsOptional()
+  @IsDateString()
+  requestedEndAt?: string;
 
   /** Checada propia cuya hora se quiere corregir. */
   @IsOptional()

@@ -68,7 +68,10 @@ describe('AttendancePunchService', () => {
     user: { findUnique: jest.Mock };
     attendanceRecord: {
       findFirst: jest.Mock;
+      findMany: jest.Mock;
+      count: jest.Mock;
       findUnique: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
     };
@@ -90,7 +93,10 @@ describe('AttendancePunchService', () => {
       },
       attendanceRecord: {
         findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(),
         create: jest.fn(({ data }: { data: unknown }) => Promise.resolve(data)),
         update: jest.fn(({ data }: { data: unknown }) => Promise.resolve(data)),
       },
@@ -273,6 +279,60 @@ describe('AttendancePunchService', () => {
       ).resolves.toMatchObject({ type: 'BREAK_END' });
     });
 
+    it('rejects a punch less than a minute after the previous one (409)', async () => {
+      prisma.attendanceRecord.findFirst.mockResolvedValue({
+        type: 'CHECK_IN',
+        recordedAt: new Date(Date.now() - 5_000),
+      });
+      await expect(
+        service.punch(punchDto({ type: 'CHECK_OUT' }), user, {}),
+      ).rejects.toThrow(/Espera \d+ s/);
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('flags SUSPICIOUS_LOCATION on a 0 m accuracy reading', async () => {
+      const result = await service.punch(punchDto({ accuracyM: 0 }), user, {});
+      expect(result).toMatchObject({
+        status: 'FLAGGED',
+        flags: ['SUSPICIOUS_LOCATION'],
+      });
+    });
+
+    it('flags SUSPICIOUS_LOCATION on impossible travel since the last punch', async () => {
+      // ~120 km away five minutes ago.
+      prisma.attendanceRecord.findMany.mockResolvedValue([
+        {
+          latitude: 19.7,
+          longitude: -103.46,
+          recordedAt: new Date(Date.now() - 5 * 60_000),
+        },
+      ]);
+      const result = await service.punch(punchDto(), user, {});
+      expect(result!.flags).toContain('SUSPICIOUS_LOCATION');
+    });
+
+    it('does not flag a plausible trip since the last punch', async () => {
+      prisma.attendanceRecord.findMany.mockResolvedValue([
+        {
+          latitude: 20.72,
+          longitude: -103.38,
+          recordedAt: new Date(Date.now() - 2 * HOUR),
+        },
+      ]);
+      const result = await service.punch(punchDto(), user, {});
+      expect(result!.flags).toEqual([]);
+    });
+
+    it('reports when the next punch is allowed', async () => {
+      prisma.attendanceRecord.findFirst.mockResolvedValue({
+        type: 'CHECK_IN',
+        recordedAt: new Date(Date.now() - 10_000),
+      });
+      const status = await service.getStatus(user);
+      expect(status.nextPunchAt).toBeInstanceOf(Date);
+      expect(status.nextPunchAt!.getTime()).toBeGreaterThan(Date.now());
+    });
+
     it('rejects a pause without an open session (409)', async () => {
       await expect(
         service.punch(punchDto({ type: 'BREAK_START' }), user, {}),
@@ -418,6 +478,64 @@ describe('AttendancePunchService', () => {
       });
     });
 
+    it('approves without a reason', async () => {
+      await expect(
+        service.adjust(RECORD_ID, {}, supervisor),
+      ).resolves.toMatchObject({
+        status: 'VALID',
+        adjustmentReason: undefined,
+      });
+    });
+
+    it('rejects a punch with a reason (REJECTED)', async () => {
+      await expect(
+        service.adjust(RECORD_ID, { reject: true }, supervisor),
+      ).rejects.toThrow(/motivo del rechazo/);
+      const result = await service.adjust(
+        RECORD_ID,
+        { reject: true, reason: 'Checó desde su casa' },
+        supervisor,
+      );
+      expect(result).toMatchObject({
+        status: 'REJECTED',
+        adjustmentReason: 'Checó desde su casa',
+        adjustedById: supervisor.id,
+      });
+    });
+
+    it('needs a reason to correct the time', async () => {
+      await expect(
+        service.adjust(
+          RECORD_ID,
+          { recordedAt: '2026-10-13T15:00:00Z' },
+          supervisor,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('restores a rejected punch only if it fits the sequence (409)', async () => {
+      prisma.attendanceRecord.findUnique.mockResolvedValue({
+        ...stored,
+        type: 'CHECK_IN',
+        status: 'REJECTED',
+      });
+      // An open check-in an hour before: a second one does not fit.
+      prisma.attendanceRecord.findFirst
+        .mockResolvedValueOnce({
+          type: 'CHECK_IN',
+          recordedAt: new Date('2026-10-13T14:10:00Z'),
+        })
+        .mockResolvedValueOnce(null);
+      await expect(service.adjust(RECORD_ID, {}, supervisor)).rejects.toThrow(
+        /No se puede restaurar/,
+      );
+
+      prisma.attendanceRecord.findFirst.mockResolvedValue(null);
+      await expect(
+        service.adjust(RECORD_ID, {}, supervisor),
+      ).resolves.toMatchObject({ status: 'VALID' });
+    });
+
     it('moves the time keeping the original (ADJUSTED)', async () => {
       prisma.attendanceRecord.findFirst
         .mockResolvedValueOnce({
@@ -466,6 +584,35 @@ describe('AttendancePunchService', () => {
     });
   });
 
+  describe('createManual', () => {
+    const manualDto = {
+      userId: 'user-1',
+      branchId: BRANCH_ID,
+      type: 'CHECK_IN' as const,
+      recordedAt: new Date(Date.now() - 5 * HOUR).toISOString(),
+      reason: 'Llegó a las 9 y no checó',
+    };
+
+    it('names the same-type punch to adjust instead of adding another (409)', async () => {
+      prisma.attendanceRecord.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: RECORD_ID,
+          type: 'CHECK_IN',
+          recordedAt: new Date(Date.now() - HOUR),
+        });
+      const error = await service
+        .createManual(manualDto, supervisor)
+        .catch((e: ConflictException) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        message: expect.stringMatching(/ya tiene una entrada a las/),
+        conflictRecord: { id: RECORD_ID, type: 'CHECK_IN' },
+      });
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('applyCorrection', () => {
     const correction = {
       requestId: 'req-1',
@@ -473,6 +620,7 @@ describe('AttendancePunchService', () => {
       branchId: BRANCH_ID,
       punchType: 'CHECK_OUT' as const,
       requestedAt: new Date(Date.now() - HOUR),
+      requestedEndAt: null as Date | null,
       targetRecordId: null,
       reason: 'Olvidé checar',
     };
@@ -486,11 +634,54 @@ describe('AttendancePunchService', () => {
         correction,
         supervisor,
       );
-      expect(result).toMatchObject({
-        source: 'MANUAL',
-        requestId: 'req-1',
-        createdById: supervisor.id,
-      });
+      expect(result).toMatchObject([
+        { source: 'MANUAL', requestId: 'req-1', createdById: supervisor.id },
+      ]);
+    });
+
+    it('creates check-in and check-out of a forgotten shift', async () => {
+      const start = new Date(Date.now() - 10 * HOUR);
+      const end = new Date(Date.now() - 2 * HOUR);
+      const result = await service.applyCorrection(
+        prisma as never,
+        {
+          ...correction,
+          punchType: 'CHECK_IN',
+          requestedAt: start,
+          requestedEndAt: end,
+        },
+        supervisor,
+      );
+      expect(result).toMatchObject([
+        { type: 'CHECK_IN', recordedAt: start, requestId: 'req-1' },
+        { type: 'CHECK_OUT', recordedAt: end, requestId: 'req-1' },
+      ]);
+    });
+
+    it('rejects a forgotten shift over existing punches (409)', async () => {
+      prisma.attendanceRecord.count.mockResolvedValue(1);
+      await expect(
+        service.applyCorrection(
+          prisma as never,
+          {
+            ...correction,
+            punchType: 'CHECK_IN',
+            requestedAt: new Date(Date.now() - 10 * HOUR),
+            requestedEndAt: new Date(Date.now() - 2 * HOUR),
+          },
+          supervisor,
+        ),
+      ).rejects.toThrow(/Ya tienes checadas en ese horario/);
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('explains a check-out without an open check-in', async () => {
+      prisma.attendanceRecord.findFirst
+        .mockResolvedValueOnce({ type: 'CHECK_OUT', recordedAt: new Date(0) })
+        .mockResolvedValueOnce(null);
+      await expect(
+        service.assertCorrectionFits(prisma as never, correction),
+      ).rejects.toThrow(/solicita la jornada completa/);
     });
 
     it('rejects a correction that breaks the sequence (409)', async () => {

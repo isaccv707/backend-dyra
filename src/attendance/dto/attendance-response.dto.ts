@@ -365,6 +365,19 @@ export class HolidayResponseDto {
   branch!: AttendanceRefDto;
 }
 
+export class OfficialHolidayDto {
+  /** YYYY-MM-DD */
+  date!: string;
+  name!: string;
+}
+
+export class AppliedOfficialHolidaysDto {
+  /** Days added across the branches. */
+  created!: number;
+  /** Days that the branches already had (same date). */
+  skipped!: number;
+}
+
 export class DeletedIdDto {
   id!: string;
 }

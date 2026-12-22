@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { AttendanceType } from '@prisma/client';
 import {
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsOptional,
@@ -35,15 +36,22 @@ export class CreateManualAttendanceDto {
 
 /**
  * Revisión de una checada. Con `recordedAt` corrige la hora (status ADJUSTED);
- * sin él solo la aprueba (status VALID).
+ * con `reject` la invalida (status REJECTED: no cuenta en secuencia ni
+ * reportes); sin ninguno la aprueba (VALID) o restaura una rechazada.
+ * `reason` es obligatorio al corregir y al rechazar.
  */
 export class AdjustAttendanceDto {
   @IsOptional()
   @IsDateString()
   recordedAt?: string;
 
+  @IsOptional()
+  @IsBoolean()
+  reject?: boolean;
+
+  @IsOptional()
   @IsString()
   @MinLength(5)
   @MaxLength(500)
-  reason!: string;
+  reason?: string;
 }

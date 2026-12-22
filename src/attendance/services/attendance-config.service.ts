@@ -23,6 +23,8 @@ import {
 } from '../dto/attendance-config.dto';
 import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
 import { toLocalDate } from '../utils/work-sessions.util';
+import { startOfLocalDay } from 'src/tickets/constants/business-hours';
+import { MAX_ASSIGNMENT_PAST_DAYS } from '../attendance.constants';
 import {
   ASSIGNMENT_SELECT,
   AttendanceContextService,
@@ -258,8 +260,9 @@ export class AttendanceConfigService {
   }
 
   /**
-   * Opens a new assignment from `effectiveFrom`: drops the ones starting that
-   * day or later (not applied yet) and closes the one in force the day before.
+   * Opens a new assignment from `effectiveFrom` (up to
+   * MAX_ASSIGNMENT_PAST_DAYS back): drops the ones starting that day or later
+   * and closes the one in force the day before.
    */
   private async applyAssignment(
     tx: Prisma.TransactionClient,
@@ -298,9 +301,14 @@ export class AttendanceConfigService {
   private normalizeAssignment(dto: WorkAssignmentInputDto) {
     const today = toLocalDate(new Date());
     const effectiveFrom = dto.effectiveFrom ?? today;
-    if (effectiveFrom < today) {
+    // Late setups (a new hire, a forgotten shift) may fix the current pay
+    // period; reports recompute those days, nothing is materialized.
+    const earliest = toLocalDate(
+      startOfLocalDay(today, -MAX_ASSIGNMENT_PAST_DAYS),
+    );
+    if (effectiveFrom < earliest) {
       throw new BadRequestException(
-        'La modalidad no puede aplicarse a días pasados',
+        `La modalidad solo puede aplicarse hasta ${MAX_ASSIGNMENT_PAST_DAYS} días atrás`,
       );
     }
 

@@ -193,11 +193,21 @@ describe('AttendanceConfigService', () => {
       expect(result).toMatchObject({ workMode: 'REMOTE', remoteWeekdays: [] });
     });
 
-    it('rejects past days (400)', async () => {
+    it('accepts a start up to 31 days back (late setup)', async () => {
       await expect(
         service.setAssignment(
           TARGET_ID,
-          { workMode: 'REMOTE', effectiveFrom: localDay(-2) },
+          { workMode: 'REMOTE', effectiveFrom: localDay(-31) },
+          actor,
+        ),
+      ).resolves.toMatchObject({ workMode: 'REMOTE' });
+    });
+
+    it('rejects a start more than 31 days back (400)', async () => {
+      await expect(
+        service.setAssignment(
+          TARGET_ID,
+          { workMode: 'REMOTE', effectiveFrom: localDay(-32) },
           actor,
         ),
       ).rejects.toThrow(BadRequestException);
