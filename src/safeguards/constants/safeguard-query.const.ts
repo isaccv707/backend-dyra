@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { HOLDER_REF } from 'src/users/utils/equipment-holder.util';
 
 export const SAFEGUARD_ALLOWED_FIELDS = [
   'employeeName',
@@ -8,9 +9,7 @@ export const SAFEGUARD_ALLOWED_FIELDS = [
 ];
 
 export const SAFEGUARD_INCLUDE = {
-  employee: {
-    select: { id: true, name: true, department: true, position: true },
-  },
+  user: HOLDER_REF,
   computer: { include: { accessoryDetails: true } },
   mobile: { include: { accessoryDetails: true } },
 } satisfies Prisma.SafeguardInclude;

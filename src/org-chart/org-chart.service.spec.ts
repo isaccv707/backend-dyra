@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -222,10 +223,28 @@ describe('OrgChartService', () => {
       });
     });
 
+    it('does not move the home branch of somebody holding equipment', async () => {
+      prisma.user.findMany
+        .mockResolvedValueOnce([
+          member({ branches: [{ id: A.id }, { id: B.id }] }),
+        ])
+        .mockResolvedValueOnce([{ id: 'user-1' }]);
+      await expect(
+        service.place(
+          ['user-1'],
+          { primaryBranchId: B.id },
+          actor({ branches: [A, B] }),
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
     it('leaves the old department when moving to another branch', async () => {
-      prisma.user.findMany.mockResolvedValue([
-        member({ branches: [{ id: A.id }, { id: B.id }] }),
-      ]);
+      prisma.user.findMany
+        .mockResolvedValueOnce([
+          member({ branches: [{ id: A.id }, { id: B.id }] }),
+        ])
+        .mockResolvedValueOnce([]);
       await service.place(
         ['user-1'],
         { primaryBranchId: B.id },

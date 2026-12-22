@@ -32,6 +32,16 @@ model User {
   directReports   User[]      @relation("UserManager")
   employees       Employee[]
 
+  /// Signed the current device safeguard (ADM.F.18).
+  hasSignedResponsibility        Boolean @default(false) @map("has_signed_responsibility")
+  /// Signed the current vehicle safeguard (ADM.F.01).
+  hasSignedVehicleResponsibility Boolean @default(false) @map("has_signed_vehicle_responsibility")
+
+  devices           DeviceItem[]       @relation("DeviceHolder")
+  vehicles          VehicleItem[]      @relation("VehicleHolder")
+  safeguards        Safeguard[]        @relation("SafeguardUser")
+  vehicleSafeguards VehicleSafeguard[] @relation("VehicleSafeguardUser")
+
   createdSafeguards Safeguard[] @relation("SafeguardCreatedBy")
   signedSafeguards  Safeguard[] @relation("SafeguardSignedBy")
 

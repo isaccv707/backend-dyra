@@ -115,7 +115,7 @@ export class DevicesController {
   @ApiOperation({
     summary: 'Asignar equipo',
     description:
-      'Asigna un equipo disponible a un empleado o a una ubicación (exclusivo, nunca ambos).',
+      'Asigna un equipo disponible a un usuario o a una ubicación (exclusivo, nunca ambos).',
   })
   @ApiParam({ name: 'id', description: 'Identificador del equipo.' })
   @ApiResponse({ status: 200, description: 'Equipo asignado exitosamente.' })
@@ -133,7 +133,7 @@ export class DevicesController {
   @ApiOperation({
     summary: 'Liberar equipo',
     description:
-      'Quita la asignación de un equipo (empleado o ubicación) y lo deja disponible.',
+      'Quita la asignación de un equipo (usuario o ubicación) y lo deja disponible.',
   })
   @ApiParam({ name: 'id', description: 'Identificador del equipo.' })
   @ApiResponse({ status: 200, description: 'Equipo liberado exitosamente.' })

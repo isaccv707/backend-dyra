@@ -67,22 +67,23 @@ export class PlaceMembersDto extends PlaceMemberDto {
   userIds!: string[];
 }
 
+export class OrgChartRefDto {
+  id!: string;
+  name!: string;
+}
+
 export class OrgChartNodeDto {
   id!: string;
   name!: string;
   position!: string | null;
   managerId!: string | null;
   departmentId!: string | null;
+  department!: OrgChartRefDto | null;
   primaryBranchId!: string | null;
   /** Subordinados directos activos (de cualquier sucursal). */
   reportsCount!: number;
   /** Jefe de alguien de la lista que queda fuera del filtro. */
   external!: boolean;
-}
-
-export class OrgChartRefDto {
-  id!: string;
-  name!: string;
 }
 
 export class ManagerCandidateDto {

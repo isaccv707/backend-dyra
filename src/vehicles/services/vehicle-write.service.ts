@@ -26,9 +26,9 @@ export class VehicleWriteService {
   async create(dto: CreateVehicleItemDto, user: AuthUser) {
     assertBranchAccess(user, dto.currentBranchId);
 
-    if (dto.employeeId && dto.locationId) {
+    if (dto.userId && dto.locationId) {
       throw new BadRequestException(
-        'Un vehículo no puede asignarse simultáneamente a un empleado y a una ubicación',
+        'Un vehículo no puede asignarse simultáneamente a un usuario y a una ubicación',
       );
     }
 
@@ -50,11 +50,8 @@ export class VehicleWriteService {
       );
     }
 
-    if (dto.employeeId) {
-      await this.validation.assertEmployeeInBranch(
-        dto.employeeId,
-        dto.currentBranchId,
-      );
+    if (dto.userId) {
+      await this.validation.assertUserInBranch(dto.userId, dto.currentBranchId);
     }
     if (dto.locationId) {
       await this.validation.assertLocationInBranch(
@@ -64,7 +61,7 @@ export class VehicleWriteService {
     }
 
     const status =
-      dto.employeeId || dto.locationId
+      dto.userId || dto.locationId
         ? DeviceStatus.ASSIGNED
         : DeviceStatus.AVAILABLE;
     const { usageType, startDate, endDate, inspectionItems, ...vehicleFields } =
@@ -72,11 +69,8 @@ export class VehicleWriteService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        if (dto.employeeId) {
-          await this.validation.assertEmployeeHasNoActiveVehicle(
-            tx,
-            dto.employeeId,
-          );
+        if (dto.userId) {
+          await this.validation.assertUserHasNoActiveVehicle(tx, dto.userId);
         }
 
         const vehicle = await tx.vehicleItem.create({
@@ -93,10 +87,10 @@ export class VehicleWriteService {
           },
         });
 
-        if (dto.employeeId) {
+        if (dto.userId) {
           await this.safeguards.triggerVehicleSafeguardForAssignment(
             tx,
-            dto.employeeId,
+            dto.userId,
             user.id,
             {
               usageType,

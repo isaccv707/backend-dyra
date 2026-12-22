@@ -14,7 +14,7 @@ export interface InspectionItemCreateInput {
   observations?: string | null;
 }
 
-export interface CreateFromEmployeeVehicleInput {
+export interface CreateFromUserVehicleInput {
   usageType?: SafeguardUsageType;
   startDate?: Date;
   endDate?: Date;

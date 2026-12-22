@@ -10,11 +10,11 @@ import {
 } from '@prisma/client';
 import { AppModule } from 'src/app.module';
 import { configureApp } from 'src/app.setup';
-import { DevicesService } from 'src/devices/devices.service';
 import { MailService } from 'src/mail/mail.service';
 import { MailQueueService } from 'src/mail/mail-queue.service';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import { ensureE2eBaseData } from './support/e2e-seed';
+import { createStaff, deleteStaff } from './support/e2e-staff';
 
 /**
  * Devices and transfers end to end against a real database. Creates its own
@@ -132,13 +132,11 @@ describe('Equipos y traspasos (e2e)', () => {
 
     const employee = async (name: string, branchId: string, isActive = true) =>
       (
-        await prisma.employee.create({
-          data: {
-            name: `${name} ${tag}`,
-            department: 'TI',
-            branchId,
-            isActive,
-          },
+        await createStaff(prisma, {
+          name: `${name} ${tag}`,
+          department: 'TI',
+          branchId,
+          isActive,
         })
       ).id;
     ids.employee = await employee('Ana', ids.branchA);
@@ -213,7 +211,7 @@ describe('Equipos y traspasos (e2e)', () => {
     await prisma.deviceCatalog.deleteMany({
       where: { name: { endsWith: tag } },
     });
-    await prisma.employee.deleteMany({ where: { branchId: { in: branches } } });
+    await deleteStaff(prisma, branches);
     await prisma.location.deleteMany({ where: { branchId: { in: branches } } });
     await prisma.user.deleteMany({ where: { id: { in: ids.userIds } } });
     await prisma.branch.deleteMany({ where: { id: { in: branches } } });
@@ -238,7 +236,7 @@ describe('Equipos y traspasos (e2e)', () => {
       'post',
       '/devices',
       device('X1', computerCatalog, {
-        employeeId: ids.employee,
+        userId: ids.employee,
         locationId: ids.location,
       }),
     );
@@ -275,7 +273,7 @@ describe('Equipos y traspasos (e2e)', () => {
       400,
       'post',
       '/devices',
-      device('X6', monitorCatalog, { employeeId: ids.employee }),
+      device('X6', monitorCatalog, { userId: ids.employee }),
     );
     await step(
       'empleado ajeno',
@@ -283,7 +281,7 @@ describe('Equipos y traspasos (e2e)', () => {
       'post',
       '/devices',
       device('X7', computerCatalog, {
-        employeeId: ids.foreignEmployee,
+        userId: ids.foreignEmployee,
         usageType,
       }),
     );
@@ -293,7 +291,7 @@ describe('Equipos y traspasos (e2e)', () => {
       'post',
       '/devices',
       device('X8', computerCatalog, {
-        employeeId: ids.inactiveEmployee,
+        userId: ids.inactiveEmployee,
         usageType,
       }),
     );
@@ -302,7 +300,7 @@ describe('Equipos y traspasos (e2e)', () => {
       400,
       'post',
       '/devices',
-      device('X9', computerCatalog, { employeeId: ids.employee }),
+      device('X9', computerCatalog, { userId: ids.employee }),
     );
 
     const pc = await step(
@@ -324,14 +322,14 @@ describe('Equipos y traspasos (e2e)', () => {
       201,
       'post',
       '/devices',
-      device('PC2', computerCatalog, { employeeId: ids.employee2, usageType }),
+      device('PC2', computerCatalog, { userId: ids.employee2, usageType }),
     );
     await step(
       'segundo equipo mismo tipo',
       400,
       'post',
       `/devices/${pc.id}/assign`,
-      { employeeId: ids.employee2 },
+      { userId: ids.employee2 },
     );
 
     await step('detalle', 200, 'get', `/devices/${pc.id}`);
@@ -340,7 +338,7 @@ describe('Equipos y traspasos (e2e)', () => {
       'lista filtrada',
       200,
       'get',
-      `/devices?branchId=${ids.branchA}&employeeId=${ids.employee2}`,
+      `/devices?branchId=${ids.branchA}&userId=${ids.employee2}`,
     );
     await step(
       'lista sin acceso',
@@ -381,11 +379,11 @@ describe('Equipos y traspasos (e2e)', () => {
       {},
     );
     await step('asignar a ambos', 400, 'post', `/devices/${pc.id}/assign`, {
-      employeeId: ids.employee,
+      userId: ids.employee,
       locationId: ids.location,
     });
     await step('asignar empleado', 201, 'post', `/devices/${pc.id}/assign`, {
-      employeeId: ids.employee,
+      userId: ids.employee,
       usageType,
     });
     await step('asignar ocupado', 400, 'post', `/devices/${pc.id}/assign`, {
@@ -399,7 +397,7 @@ describe('Equipos y traspasos (e2e)', () => {
       '/devices',
       device('MON1', monitorCatalog, { mainDeviceId: pc.id }),
     );
-    expect(monitor.employeeId).toBe(ids.employee);
+    expect(monitor.userId).toBe(ids.employee);
     await step(
       'accesorio repetido',
       400,
@@ -412,7 +410,7 @@ describe('Equipos y traspasos (e2e)', () => {
       400,
       'post',
       `/devices/${monitor.id}/assign`,
-      { employeeId: ids.employee },
+      { userId: ids.employee },
     );
     await step(
       'desenlazar computadora',
@@ -473,12 +471,7 @@ describe('Equipos y traspasos (e2e)', () => {
       `/devices/${ids.branchA}/movement-history`,
     );
 
-    // releaseAllForEmployee is what EmployeesService calls on an employee's exit.
-    await prisma.$transaction((tx) =>
-      app
-        .get(DevicesService)
-        .releaseAllForEmployee(tx, ids.employee2, 'Salida'),
-    );
+    await step('dar de baja', 200, 'post', `/users/${ids.employee2}/offboard`);
     const released = await step(
       'liberado por salida',
       200,

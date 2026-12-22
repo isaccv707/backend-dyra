@@ -5,27 +5,28 @@ import {
 } from '@nestjs/common';
 import { DeviceStatus, Prisma } from '@prisma/client';
 import { PrismaService } from 'prisma/prisma/prisma.service';
+import { assertCanHoldEquipment } from 'src/users/utils/equipment-holder.util';
 
 /** Lookups and rules shared by vehicle writes and assignments. */
 @Injectable()
 export class VehicleValidationService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async assertEmployeeHasNoActiveVehicle(
+  async assertUserHasNoActiveVehicle(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     excludeVehicleId?: string,
   ) {
     const conflict = await tx.vehicleItem.findFirst({
       where: {
-        employeeId,
+        userId,
         status: DeviceStatus.ASSIGNED,
         ...(excludeVehicleId && { id: { not: excludeVehicleId } }),
       },
     });
     if (conflict) {
       throw new BadRequestException(
-        `El empleado ya tiene un vehículo asignado (${conflict.internalCode}); libérelo antes de asignar otro`,
+        `El usuario ya tiene un vehículo asignado (${conflict.internalCode}); libérelo antes de asignar otro`,
       );
     }
   }
@@ -41,21 +42,8 @@ export class VehicleValidationService {
     return vehicle;
   }
 
-  async assertEmployeeInBranch(employeeId: string, branchId: string) {
-    const employee = await this.prisma.employee.findUnique({
-      where: { id: employeeId },
-    });
-    if (!employee) {
-      throw new NotFoundException(`Employee with ID '${employeeId}' not found`);
-    }
-    if (employee.branchId !== branchId) {
-      throw new BadRequestException('El empleado pertenece a otra sucursal');
-    }
-    if (!employee.isActive) {
-      throw new BadRequestException(
-        'No se puede asignar un vehículo a un empleado dado de baja',
-      );
-    }
+  assertUserInBranch(userId: string, branchId: string) {
+    return assertCanHoldEquipment(this.prisma, userId, branchId);
   }
 
   async assertLocationInBranch(locationId: string, branchId: string) {

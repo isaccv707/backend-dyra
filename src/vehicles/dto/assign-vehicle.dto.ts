@@ -15,7 +15,7 @@ export class AssignVehicleDto {
   @IsOptional()
   @IsString()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @IsString()

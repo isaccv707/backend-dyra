@@ -5,7 +5,7 @@ export type SafeguardWithDetails = Prisma.SafeguardGetPayload<{
   include: typeof SAFEGUARD_INCLUDE;
 }>;
 
-export interface CreateFromEmployeeDevicesInput {
+export interface CreateFromUserDevicesInput {
   usageType?: SafeguardUsageType;
   startDate?: Date;
   endDate?: Date;

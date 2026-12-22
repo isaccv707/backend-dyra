@@ -32,8 +32,12 @@ model VehicleItem {
   currentBranchId String @map("current_branch_id")
   currentBranch   Branch @relation("VehicleCurrentBranch", fields: [currentBranchId], references: [id])
 
-  employeeId String?   @map("employee_id")
-  employee   Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  userId String? @map("user_id")
+  user   User?   @relation("VehicleHolder", fields: [userId], references: [id], onDelete: Restrict)
+
+  /// Holder before the employee → user merge; dropped with the employees table.
+  legacyEmployeeId String?   @map("employee_id")
+  legacyEmployee   Employee? @relation(fields: [legacyEmployeeId], references: [id], onDelete: SetNull)
 
   locationId String?   @map("location_id")
   location   Location? @relation(fields: [locationId], references: [id], onDelete: SetNull)
@@ -47,7 +51,8 @@ model VehicleItem {
 
   @@index([catalogId])
   @@index([currentBranchId])
-  @@index([employeeId])
+  @@index([userId])
+  @@index([legacyEmployeeId])
   @@index([locationId])
   @@map("vehicle_items")
 }

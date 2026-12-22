@@ -12,7 +12,7 @@ export class AssignDeviceDto {
   @IsOptional()
   @IsString()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @IsString()
