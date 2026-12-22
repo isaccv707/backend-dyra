@@ -36,7 +36,7 @@ export class DeviceQueryService {
       ...where,
       ...this.branchScopedWhere('currentBranchId', user, dto.branchId),
       ...(dto.status && { status: dto.status }),
-      ...(dto.employeeId && { employeeId: dto.employeeId }),
+      ...(dto.userId && { userId: dto.userId }),
       ...(dto.locationId && { locationId: dto.locationId }),
       ...(dto.catalogId && { catalogId: dto.catalogId }),
     } as Prisma.DeviceItemWhereInput;

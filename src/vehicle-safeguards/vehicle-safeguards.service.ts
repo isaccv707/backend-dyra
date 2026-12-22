@@ -9,11 +9,11 @@ import { VehicleSafeguardPdfService } from './services/vehicle-safeguard-pdf.ser
 import { VehicleSafeguardRecordsService } from './services/vehicle-safeguard-records.service';
 import { VehicleSafeguardSignatureService } from './services/vehicle-safeguard-signature.service';
 import {
-  CreateFromEmployeeVehicleInput,
+  CreateFromUserVehicleInput,
   VehicleSafeguardWithDetails,
 } from './types/vehicle-safeguard.types';
 
-export type { CreateFromEmployeeVehicleInput } from './types/vehicle-safeguard.types';
+export type { CreateFromUserVehicleInput } from './types/vehicle-safeguard.types';
 
 /**
  * Entry point of vehicle safeguards (ADM.F.01) for the controller and other
@@ -28,16 +28,16 @@ export class VehicleSafeguardsService {
     private readonly pdf: VehicleSafeguardPdfService,
   ) {}
 
-  createFromEmployeeVehicle(
+  createFromUserVehicle(
     tx: Prisma.TransactionClient,
-    employeeId: string,
-    input: CreateFromEmployeeVehicleInput,
+    userId: string,
+    input: CreateFromUserVehicleInput,
   ): Promise<VehicleSafeguardWithDetails> {
-    return this.generation.createFromEmployeeVehicle(tx, employeeId, input);
+    return this.generation.createFromUserVehicle(tx, userId, input);
   }
 
-  closeCurrentForEmployee(tx: Prisma.TransactionClient, employeeId: string) {
-    return this.generation.closeCurrentForEmployee(tx, employeeId);
+  closeCurrentForUser(tx: Prisma.TransactionClient, userId: string) {
+    return this.generation.closeCurrentForUser(tx, userId);
   }
 
   create(

@@ -87,10 +87,6 @@ export const PERMISSIONS = [
   },
   { action: 'devices:delete', description: 'Eliminar equipos de inventario' },
 
-  { action: 'employees:create', description: 'Crear empleados' },
-  { action: 'employees:read', description: 'Leer empleados' },
-  { action: 'employees:update', description: 'Actualizar empleados' },
-  { action: 'employees:delete', description: 'Eliminar empleados' },
 
   { action: 'locations:create', description: 'Crear ubicaciones' },
   { action: 'locations:read', description: 'Leer ubicaciones' },

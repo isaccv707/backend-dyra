@@ -54,8 +54,8 @@ export class SafeguardSignatureService {
           include: SAFEGUARD_INCLUDE,
         });
 
-        await tx.employee.update({
-          where: { id: safeguard.employeeId },
+        await tx.user.update({
+          where: { id: safeguard.userId },
           data: { hasSignedResponsibility: true },
         });
 

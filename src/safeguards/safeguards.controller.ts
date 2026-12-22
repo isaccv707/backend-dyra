@@ -36,17 +36,17 @@ export class SafeguardsController {
   @ApiOperation({
     summary: 'Generar/regenerar resguardo',
     description:
-      'Genera un resguardo para un empleado a partir de los equipos (cómputo/celular/vehículo) que tiene ASSIGNED en inventario en este momento. ' +
+      'Genera un resguardo para un usuario a partir de los equipos (cómputo/celular/vehículo) que tiene ASSIGNED en inventario en este momento. ' +
       'Normalmente no hace falta llamarlo: se dispara automáticamente al asignar un equipo (POST /devices/:id/assign). ' +
-      'Útil para reconstruir el resguardo de empleados con equipo ya asignado antes de esta funcionalidad, o para forzar una regeneración.',
+      'Útil para reconstruir el resguardo de usuarios con equipo ya asignado antes de esta funcionalidad, o para forzar una regeneración.',
   })
   @ApiResponse({ status: 201, description: 'Resguardo creado exitosamente.' })
   @ApiResponse({
     status: 400,
     description:
-      'El empleado no tiene ningún equipo de cómputo, celular o vehículo asignado.',
+      'El usuario no tiene ningún equipo de cómputo, celular o vehículo asignado.',
   })
-  @ApiResponse({ status: 404, description: 'Empleado no encontrado.' })
+  @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
   @Permissions('safeguards:create')
   @Post()
   create(

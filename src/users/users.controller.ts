@@ -16,6 +16,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { UserOffboardService } from './user-offboard.service';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -28,11 +29,15 @@ import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 @ApiBearerAuth()
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly offboarding: UserOffboardService,
+  ) {}
 
   @ApiOperation({
     summary: 'Crear usuario',
-    description: 'Crea un nuevo usuario del sistema.',
+    description:
+      'Crea un nuevo usuario del sistema. Con `organization` también lo ubica en el organigrama (exige además org-chart:update); si falla, no se crea.',
   })
   @ApiResponse({ status: 201, description: 'Usuario creado exitosamente.' })
   @Permissions('users:create')
@@ -41,7 +46,7 @@ export class UsersController {
     @Body() createUserDto: CreateUserDto,
     @CurrentUser() currentUser: RequestUser,
   ) {
-    return this.usersService.create(createUserDto, undefined, currentUser);
+    return this.usersService.createWithPlace(createUserDto, currentUser);
   }
 
   @ApiOperation({
@@ -108,6 +113,28 @@ export class UsersController {
   }
 
   @ApiOperation({
+    summary: 'Dar de baja usuario',
+    description:
+      'Libera su equipo y vehículo, cierra sus resguardos vigentes, pasa su equipo de trabajo al jefe directo, desactiva la cuenta y cierra sus sesiones. Conserva el historial.',
+  })
+  @ApiParam({ name: 'id', description: 'Identificador del usuario.' })
+  @ApiResponse({ status: 200, description: 'Usuario dado de baja.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Usuario raíz, el propio usuario o un rol con más permisos.',
+  })
+  @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
+  @Permissions('users:update')
+  @HttpCode(200)
+  @Post(':id/offboard')
+  offboard(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() currentUser: RequestUser,
+  ) {
+    return this.offboarding.offboard(id, currentUser);
+  }
+
+  @ApiOperation({
     summary: 'Eliminar usuario',
     description:
       'Elimina un usuario existente. Si tiene registros relacionados (tickets, resguardos, etc.) se desactiva en lugar de eliminarse.',
@@ -119,6 +146,10 @@ export class UsersController {
     description: 'Usuario raíz o el propio usuario autenticado.',
   })
   @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
+  @ApiResponse({
+    status: 409,
+    description: 'Tiene equipo, vehículo o resguardo vigente: dar de baja.',
+  })
   @Permissions('users:delete')
   @Delete(':id')
   remove(

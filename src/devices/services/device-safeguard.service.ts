@@ -4,14 +4,14 @@ import { getSafeguardSectionForType } from 'src/safeguards/constants/safeguardab
 import { SafeguardsService } from 'src/safeguards/safeguards.service';
 import { SafeguardAssignmentFields } from '../types/device.types';
 
-/** Regenerates an employee's safeguard when their assigned devices change. */
+/** Regenerates a user's safeguard when their assigned devices change. */
 @Injectable()
 export class DeviceSafeguardService {
   constructor(private readonly safeguardsService: SafeguardsService) {}
 
   async triggerSafeguardForAssignment(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     catalogType: DeviceType,
     createdByUserId: string,
     fields: SafeguardAssignmentFields,
@@ -21,20 +21,20 @@ export class DeviceSafeguardService {
     if (!sectionKey) {
       const hasComputer = await tx.deviceItem.findFirst({
         where: {
-          employeeId,
+          userId,
           status: DeviceStatus.ASSIGNED,
           catalog: { type: DeviceType.COMPUTER },
         },
       });
       if (!hasComputer) return;
 
-      await this.safeguardsService.createFromEmployeeDevices(tx, employeeId, {
+      await this.safeguardsService.createFromUserDevices(tx, userId, {
         createdByUserId,
       });
       return;
     }
 
-    await this.safeguardsService.createFromEmployeeDevices(tx, employeeId, {
+    await this.safeguardsService.createFromUserDevices(tx, userId, {
       usageType: fields.usageType,
       startDate: fields.startDate ? new Date(fields.startDate) : undefined,
       endDate: fields.endDate ? new Date(fields.endDate) : undefined,

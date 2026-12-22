@@ -1,33 +1,32 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DeviceStatus, Prisma } from '@prisma/client';
+import { getSafeguardHolder } from 'src/users/utils/equipment-holder.util';
 import {
   ACCESSORY_DEVICE_TYPES,
   SECTION_DEVICE_TYPE,
 } from '../constants/safeguardable-device-types.const';
 import { SAFEGUARD_INCLUDE } from '../constants/safeguard-query.const';
 import {
-  CreateFromEmployeeDevicesInput,
+  CreateFromUserDevicesInput,
   SafeguardWithDetails,
 } from '../types/safeguard.types';
 
 /**
- * Builds a new version of an employee's safeguard from the devices assigned
+ * Builds a new version of a user's safeguard from the devices assigned
  * now (always inside the caller's transaction) and closes the current one.
  */
 @Injectable()
 export class SafeguardGenerationService {
-  async createFromEmployeeDevices(
+  async createFromUserDevices(
     tx: Prisma.TransactionClient,
-    employeeId: string,
-    input: CreateFromEmployeeDevicesInput,
+    userId: string,
+    input: CreateFromUserDevicesInput,
   ): Promise<SafeguardWithDetails> {
-    const employee = await tx.employee.findUniqueOrThrow({
-      where: { id: employeeId },
-    });
+    const holder = await getSafeguardHolder(tx, userId);
 
     const assignedDevices = await tx.deviceItem.findMany({
       where: {
-        employeeId,
+        userId,
         status: DeviceStatus.ASSIGNED,
         catalog: {
           type: {
@@ -47,19 +46,19 @@ export class SafeguardGenerationService {
 
     if (!computerDevice && !mobileDevice) {
       throw new BadRequestException(
-        'El empleado no tiene ningún equipo de cómputo o celular asignado actualmente',
+        'El usuario no tiene ningún equipo de cómputo o celular asignado actualmente',
       );
     }
 
     const existing = await tx.safeguard.findFirst({
-      where: { employeeId, supersededAt: null },
+      where: { userId, supersededAt: null },
       include: SAFEGUARD_INCLUDE,
     });
 
     const usageType = input.usageType ?? existing?.usageType;
     if (!usageType) {
       throw new BadRequestException(
-        'usageType es obligatorio para generar la primera responsiva del empleado',
+        'usageType es obligatorio para generar la primera responsiva del usuario',
       );
     }
     const startDate = input.startDate ?? existing?.startDate ?? null;
@@ -86,11 +85,11 @@ export class SafeguardGenerationService {
 
     const safeguard = await tx.safeguard.create({
       data: {
-        employeeId,
-        branchId: employee.branchId,
-        employeeName: employee.name,
-        position: employee.position,
-        area: employee.department,
+        userId,
+        branchId: holder.branchId,
+        employeeName: holder.name,
+        position: holder.position,
+        area: holder.area,
         usageType,
         startDate,
         endDate,
@@ -100,20 +99,17 @@ export class SafeguardGenerationService {
       include: SAFEGUARD_INCLUDE,
     });
 
-    await tx.employee.update({
-      where: { id: employeeId },
+    await tx.user.update({
+      where: { id: userId },
       data: { hasSignedResponsibility: false },
     });
 
     return safeguard;
   }
 
-  async closeCurrentForEmployee(
-    tx: Prisma.TransactionClient,
-    employeeId: string,
-  ) {
+  async closeCurrentForUser(tx: Prisma.TransactionClient, userId: string) {
     await tx.safeguard.updateMany({
-      where: { employeeId, supersededAt: null },
+      where: { userId, supersededAt: null },
       data: { supersededAt: new Date() },
     });
   }

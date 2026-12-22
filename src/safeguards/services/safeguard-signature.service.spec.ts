@@ -18,7 +18,7 @@ describe('SafeguardSignatureService', () => {
       findOne: jest.fn().mockResolvedValue({
         id: ID,
         supersededAt: null,
-        employeeId: 'e1',
+        userId: 'e1',
         signedDocumentPublicId: null,
       }),
     };

@@ -38,15 +38,15 @@ export class VehicleSafeguardsController {
   @ApiOperation({
     summary: 'Generar/regenerar resguardo de vehículo',
     description:
-      'Genera un resguardo para un empleado a partir del vehículo que tiene ASSIGNED en inventario en este momento. ' +
+      'Genera un resguardo para un usuario a partir del vehículo que tiene ASSIGNED en inventario en este momento. ' +
       'Normalmente no hace falta llamarlo: se dispara automáticamente al asignar un vehículo (POST /vehicles/:id/assign).',
   })
   @ApiResponse({ status: 201, description: 'Resguardo creado exitosamente.' })
   @ApiResponse({
     status: 400,
-    description: 'El empleado no tiene ningún vehículo asignado actualmente.',
+    description: 'El usuario no tiene ningún vehículo asignado actualmente.',
   })
-  @ApiResponse({ status: 404, description: 'Empleado no encontrado.' })
+  @ApiResponse({ status: 404, description: 'Usuario no encontrado.' })
   @Permissions('vehicle-safeguards:create')
   @Post()
   create(

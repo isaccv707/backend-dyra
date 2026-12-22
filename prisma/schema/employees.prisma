@@ -1,3 +1,5 @@
+/// Legacy: merged into User (see the *_inventory_to_users migration). Nothing
+/// reads it; dropped in a later deploy, once production is validated.
 model Employee {
   id                             String  @id @default(uuid())
   name                           String
@@ -12,8 +14,8 @@ model Employee {
   branchId String @map("branch_id")
   branch   Branch @relation(fields: [branchId], references: [id])
 
-  /// Account of this person (prisma/scripts/merge-employees.ts). Not unique: one
-  /// person may have an employee per branch. Employee goes away after the merge.
+  /// Account of this person. Not unique: one person may have an employee per
+  /// branch.
   userId String? @map("user_id")
   user   User?   @relation(fields: [userId], references: [id], onDelete: Restrict)
 

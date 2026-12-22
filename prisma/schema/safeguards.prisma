@@ -1,8 +1,12 @@
 model Safeguard {
   id String @id @default(uuid())
 
-  employeeId String   @map("employee_id")
-  employee   Employee @relation(fields: [employeeId], references: [id])
+  userId String @map("user_id")
+  user   User   @relation("SafeguardUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  /// Person before the employee → user merge; dropped with the employees table.
+  legacyEmployeeId String?   @map("employee_id")
+  legacyEmployee   Employee? @relation(fields: [legacyEmployeeId], references: [id], onDelete: Restrict)
 
   branchId String @map("branch_id")
   branch   Branch @relation(fields: [branchId], references: [id])
@@ -33,7 +37,7 @@ model Safeguard {
 
   @@index([branchId])
   @@index([createdByUserId])
-  @@index([employeeId, supersededAt])
+  @@index([userId, supersededAt])
   @@map("safeguards")
 }
 

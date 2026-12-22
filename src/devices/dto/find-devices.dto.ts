@@ -13,7 +13,7 @@ export class FindDevicesDto extends PaginatedQueryDto {
 
   @IsOptional()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @IsUUID()

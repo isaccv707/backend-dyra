@@ -32,9 +32,9 @@ export class DeviceWriteService {
   async create(dto: CreateDeviceItemDto, user: AuthUser) {
     assertBranchAccess(user, dto.currentBranchId);
 
-    if (dto.employeeId && dto.locationId) {
+    if (dto.userId && dto.locationId) {
       throw new BadRequestException(
-        'Un equipo no puede asignarse simultáneamente a un empleado y a una ubicación',
+        'Un equipo no puede asignarse simultáneamente a un usuario y a una ubicación',
       );
     }
 
@@ -76,9 +76,9 @@ export class DeviceWriteService {
         'mainDeviceId solo aplica a equipos de catálogo tipo MONITOR/KEYBOARD/MOUSE',
       );
     }
-    if (isAccessory && (dto.employeeId || dto.locationId)) {
+    if (isAccessory && (dto.userId || dto.locationId)) {
       throw new BadRequestException(
-        'Los accesorios (MONITOR/KEYBOARD/MOUSE) no se asignan directamente a un empleado/ubicación; enlácelos a una computadora con mainDeviceId',
+        'Los accesorios (MONITOR/KEYBOARD/MOUSE) no se asignan directamente a un usuario/ubicación; enlácelos a una computadora con mainDeviceId',
       );
     }
 
@@ -99,11 +99,8 @@ export class DeviceWriteService {
       }
     }
 
-    if (dto.employeeId) {
-      await this.validation.assertEmployeeInBranch(
-        dto.employeeId,
-        dto.currentBranchId,
-      );
+    if (dto.userId) {
+      await this.validation.assertUserInBranch(dto.userId, dto.currentBranchId);
     }
     if (dto.locationId) {
       await this.validation.assertLocationInBranch(
@@ -112,11 +109,11 @@ export class DeviceWriteService {
       );
     }
 
-    const employeeId = mainDevice ? mainDevice.employeeId : dto.employeeId;
+    const userId = mainDevice ? mainDevice.userId : dto.userId;
     const locationId = mainDevice ? mainDevice.locationId : dto.locationId;
     const status = mainDevice
       ? mainDevice.status
-      : dto.employeeId || dto.locationId
+      : dto.userId || dto.locationId
         ? DeviceStatus.ASSIGNED
         : DeviceStatus.AVAILABLE;
 
@@ -130,10 +127,10 @@ export class DeviceWriteService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        if (dto.employeeId) {
-          await this.validation.assertNoDuplicateTypeForEmployee(
+        if (dto.userId) {
+          await this.validation.assertNoDuplicateTypeForUser(
             tx,
-            dto.employeeId,
+            dto.userId,
             catalog.type,
           );
         }
@@ -148,7 +145,7 @@ export class DeviceWriteService {
         const device = await tx.deviceItem.create({
           data: {
             ...deviceFields,
-            employeeId,
+            userId,
             locationId,
             status,
           },
@@ -164,10 +161,10 @@ export class DeviceWriteService {
           },
         });
 
-        if (dto.employeeId) {
+        if (dto.userId) {
           await this.safeguards.triggerSafeguardForAssignment(
             tx,
-            dto.employeeId,
+            dto.userId,
             catalog.type,
             user.id,
             {
@@ -177,10 +174,10 @@ export class DeviceWriteService {
               mobileAccessories,
             },
           );
-        } else if (employeeId) {
+        } else if (userId) {
           await this.safeguards.triggerSafeguardForAssignment(
             tx,
-            employeeId,
+            userId,
             catalog.type,
             user.id,
             {},
@@ -233,7 +230,7 @@ export class DeviceWriteService {
 
     let inheritedFields:
       | {
-          employeeId: string | null;
+          userId: string | null;
           locationId: string | null;
           status: DeviceStatus;
         }
@@ -253,7 +250,7 @@ export class DeviceWriteService {
         );
       }
       inheritedFields = {
-        employeeId: mainDevice.employeeId,
+        userId: mainDevice.userId,
         locationId: mainDevice.locationId,
         status: mainDevice.status,
       };
@@ -296,10 +293,10 @@ export class DeviceWriteService {
             },
           });
 
-          if (inheritedFields?.employeeId) {
+          if (inheritedFields?.userId) {
             await this.safeguards.triggerSafeguardForAssignment(
               tx,
-              inheritedFields.employeeId,
+              inheritedFields.userId,
               device.catalog.type,
               user.id,
               {},

@@ -5,21 +5,22 @@ import {
 } from '@nestjs/common';
 import { DeviceStatus, DeviceType, Prisma } from '@prisma/client';
 import { PrismaService } from 'prisma/prisma/prisma.service';
+import { assertCanHoldEquipment } from 'src/users/utils/equipment-holder.util';
 
 /** Lookups and rules shared by device writes and assignments. */
 @Injectable()
 export class DeviceValidationService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async assertNoDuplicateTypeForEmployee(
+  async assertNoDuplicateTypeForUser(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     catalogType: DeviceType,
     excludeDeviceId?: string,
   ) {
     const conflict = await tx.deviceItem.findFirst({
       where: {
-        employeeId,
+        userId,
         status: DeviceStatus.ASSIGNED,
         catalog: { type: catalogType },
         ...(excludeDeviceId && { id: { not: excludeDeviceId } }),
@@ -27,7 +28,7 @@ export class DeviceValidationService {
     });
     if (conflict) {
       throw new BadRequestException(
-        `El empleado ya tiene un equipo de tipo ${catalogType} asignado (${conflict.internalCode}); libérelo antes de asignar otro`,
+        `El usuario ya tiene un equipo de tipo ${catalogType} asignado (${conflict.internalCode}); libérelo antes de asignar otro`,
       );
     }
   }
@@ -63,21 +64,8 @@ export class DeviceValidationService {
     return device;
   }
 
-  async assertEmployeeInBranch(employeeId: string, branchId: string) {
-    const employee = await this.prisma.employee.findUnique({
-      where: { id: employeeId },
-    });
-    if (!employee) {
-      throw new NotFoundException(`Employee with ID '${employeeId}' not found`);
-    }
-    if (employee.branchId !== branchId) {
-      throw new BadRequestException('El empleado pertenece a otra sucursal');
-    }
-    if (!employee.isActive) {
-      throw new BadRequestException(
-        'No se puede asignar equipo a un empleado dado de baja',
-      );
-    }
+  assertUserInBranch(userId: string, branchId: string) {
+    return assertCanHoldEquipment(this.prisma, userId, branchId);
   }
 
   async assertLocationInBranch(locationId: string, branchId: string) {

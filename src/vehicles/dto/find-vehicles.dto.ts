@@ -13,7 +13,7 @@ export class FindVehiclesDto extends PaginatedQueryDto {
 
   @IsOptional()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @IsUUID()

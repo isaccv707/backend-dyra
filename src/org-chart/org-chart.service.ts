@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -8,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
 import { assertBranchAccess } from 'src/common/utils/branch-access.util';
+import { findEquipmentHolders } from 'src/users/utils/equipment-holder.util';
 import {
   FindManagersDto,
   FindOrgChartDto,
@@ -29,6 +31,7 @@ const NODE_SELECT = {
   position: true,
   managerId: true,
   departmentId: true,
+  department: REF,
   primaryBranchId: true,
   _count: { select: { directReports: { where: { isActive: true } } } },
 } satisfies Prisma.UserSelect;
@@ -117,7 +120,19 @@ export class OrgChartService {
   }
 
   /** Applies the same placement to every user, all or nothing. */
-  async place(userIds: string[], dto: PlaceMemberDto, actor: RequestUser) {
+  place(userIds: string[], dto: PlaceMemberDto, actor: RequestUser) {
+    return this.prisma.$transaction((tx) =>
+      this.placeIn(tx, userIds, dto, actor),
+    );
+  }
+
+  /** Same, inside the caller's transaction (creating a user). */
+  async placeIn(
+    tx: Prisma.TransactionClient,
+    userIds: string[],
+    dto: PlaceMemberDto,
+    actor: RequestUser,
+  ) {
     if (userIds.includes(actor.id) && !this.isRootUser(actor)) {
       throw new ForbiddenException(
         'No puedes cambiar tu propio departamento, puesto o jefe directo',
@@ -130,41 +145,44 @@ export class OrgChartService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      await lockOrgChart(tx);
+    await lockOrgChart(tx);
 
-      const members = await tx.user.findMany({
-        where: { id: { in: userIds }, isActive: true },
-        select: {
-          id: true,
-          primaryBranchId: true,
-          department: { select: { id: true, branchId: true } },
-          branches: { select: { id: true } },
+    const members = await tx.user.findMany({
+      where: { id: { in: userIds }, isActive: true },
+      select: {
+        id: true,
+        primaryBranchId: true,
+        department: { select: { id: true, branchId: true } },
+        branches: { select: { id: true } },
+      },
+    });
+    if (members.length !== userIds.length) {
+      throw new NotFoundException('Usuario no encontrado o inactivo');
+    }
+    for (const member of members) this.assertCanPlace(actor, member);
+
+    const department = await this.resolveDepartment(tx, dto.departmentId);
+    if (dto.managerId) {
+      await this.assertValidManager(tx, dto.managerId, userIds);
+    }
+
+    const places = members.map((member) => ({
+      member,
+      place: this.resolvePlace(member, dto, department, actor),
+    }));
+    await this.assertNotMovingEquipment(tx, places);
+
+    for (const { member, place } of places) {
+      await tx.user.update({
+        where: { id: member.id },
+        data: {
+          ...place,
+          ...(dto.managerId !== undefined && { managerId: dto.managerId }),
+          ...(dto.position !== undefined && { position: dto.position }),
         },
       });
-      if (members.length !== userIds.length) {
-        throw new NotFoundException('Usuario no encontrado o inactivo');
-      }
-      for (const member of members) this.assertCanPlace(actor, member);
-
-      const department = await this.resolveDepartment(tx, dto.departmentId);
-      if (dto.managerId) {
-        await this.assertValidManager(tx, dto.managerId, userIds);
-      }
-
-      for (const member of members) {
-        const place = this.resolvePlace(member, dto, department, actor);
-        await tx.user.update({
-          where: { id: member.id },
-          data: {
-            ...place,
-            ...(dto.managerId !== undefined && { managerId: dto.managerId }),
-            ...(dto.position !== undefined && { position: dto.position }),
-          },
-        });
-      }
-      return { updated: members.length };
-    });
+    }
+    return { updated: members.length };
   }
 
   /**
@@ -247,6 +265,27 @@ export class OrgChartService {
     if (userIds.some((id) => ancestors.has(id))) {
       throw new BadRequestException(
         'El jefe directo elegido depende de esta persona; se formaría un ciclo',
+      );
+    }
+  }
+
+  /** Equipment and safeguards belong to the holder's home branch. */
+  private async assertNotMovingEquipment(
+    tx: Prisma.TransactionClient,
+    places: { member: Member; place: { primaryBranchId?: string | null } }[],
+  ) {
+    const moving = places
+      .filter(
+        ({ member, place }) =>
+          member.primaryBranchId &&
+          place.primaryBranchId !== undefined &&
+          place.primaryBranchId !== member.primaryBranchId,
+      )
+      .map(({ member }) => member.id);
+    if (!moving.length) return;
+    if ((await findEquipmentHolders(tx, moving)).length) {
+      throw new ConflictException(
+        'No se puede cambiar la sucursal base de quien tiene equipo, vehículo o resguardo vigente; libéralos primero',
       );
     }
   }

@@ -7,7 +7,11 @@ import {
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { PrismaService } from 'prisma/prisma/prisma.service';
+import { OrgChartService } from '../org-chart/org-chart.service';
+import { UpdateUserDto } from './dto/update-user.dto';
 import { UsersService } from './users.service';
 import type { RequestUser } from '../auth/interfaces/request-user.interface';
 
@@ -20,6 +24,7 @@ describe('UsersService', () => {
   let prisma: {
     user: {
       findUnique: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
       findMany: jest.Mock;
       count: jest.Mock;
       create: jest.Mock;
@@ -31,6 +36,7 @@ describe('UsersService', () => {
     $transaction: jest.Mock;
     $executeRaw: jest.Mock;
   };
+  let orgChart: { placeIn: jest.Mock };
   const originalAdminEmail = process.env.ADMIN_EMAIL;
 
   const user = (overrides: Record<string, unknown> = {}) => ({
@@ -59,6 +65,7 @@ describe('UsersService', () => {
     prisma = {
       user: {
         findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
         create: jest.fn((args: { data: unknown }) => args.data),
@@ -74,8 +81,14 @@ describe('UsersService', () => {
       $executeRaw: jest.fn().mockResolvedValue(1),
     };
 
+    orgChart = { placeIn: jest.fn() };
+
     const moduleRef = await Test.createTestingModule({
-      providers: [UsersService, { provide: PrismaService, useValue: prisma }],
+      providers: [
+        UsersService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: OrgChartService, useValue: orgChart },
+      ],
     }).compile();
 
     service = moduleRef.get(UsersService);
@@ -304,6 +317,127 @@ describe('UsersService', () => {
       await service.update('user-1', { name: 'Ana María' });
       expect(prisma.user.updateMany).not.toHaveBeenCalled();
     });
+  });
+
+  describe('somebody holding equipment', () => {
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(user());
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-1' }]);
+    });
+
+    it('is not deactivated by an edit (409)', async () => {
+      await expect(
+        service.update('user-1', { isActive: false }),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('is not deleted (409)', async () => {
+      await expect(service.remove('user-1', actor())).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.user.delete).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assertCanOffboard', () => {
+    it('never allows the root user nor oneself', async () => {
+      prisma.user.findUnique.mockResolvedValue(rootUser());
+      await expect(
+        service.assertCanOffboard('root-1', actor()),
+      ).rejects.toThrow(ForbiddenException);
+      prisma.user.findUnique.mockResolvedValue(user({ id: 'admin-1' }));
+      await expect(
+        service.assertCanOffboard('admin-1', actor()),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('blocks a target with permissions the actor lacks', async () => {
+      prisma.user.findUnique.mockResolvedValue(user({ role: ADMIN_ROLE }));
+      prisma.role.findUnique.mockResolvedValue({
+        ...ADMIN_ROLE,
+        permissions: [{ action: 'roles:update' }],
+      });
+      await expect(
+        service.assertCanOffboard('user-1', actor()),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('hides users of other branches', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        user({ branches: [{ id: 'branch-b' }] }),
+      );
+      await expect(
+        service.assertCanOffboard(
+          'user-1',
+          actor({ branches: [{ id: 'branch-a', name: 'A' }] }),
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('createWithPlace', () => {
+    const dto = {
+      email: 'nuevo@dyra.com',
+      password: 'Secreta123',
+      name: 'Nuevo',
+      roleId: USER_ROLE.id,
+      organization: { managerId: 'boss' },
+    };
+    const withPermissions = (permissions: string[]) =>
+      actor({ role: { id: 'r', name: 'RH', permissions } });
+
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.role.findUnique.mockResolvedValue({
+        ...USER_ROLE,
+        permissions: [],
+      });
+      prisma.user.create.mockResolvedValue({ id: 'new-1' });
+    });
+
+    it('needs org-chart:update to choose the place', async () => {
+      await expect(
+        service.createWithPlace(dto, withPermissions(['users:create'])),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('places the new user through the org chart rules', async () => {
+      const hr = withPermissions(['users:create', 'org-chart:update']);
+      await service.createWithPlace(dto, hr);
+      expect(orgChart.placeIn).toHaveBeenCalledWith(
+        prisma,
+        ['new-1'],
+        dto.organization,
+        hr,
+      );
+      const { data } = (
+        prisma.user.create.mock.calls as [{ data: object }][]
+      )[0][0];
+      expect(data).not.toHaveProperty('organization');
+      expect(data).not.toHaveProperty('managerId');
+    });
+
+    it('creates without a place and without the permission', async () => {
+      await service.createWithPlace(
+        { ...dto, organization: undefined },
+        withPermissions(['users:create']),
+      );
+      expect(prisma.user.create).toHaveBeenCalled();
+      expect(orgChart.placeIn).not.toHaveBeenCalled();
+    });
+  });
+
+  it('PATCH /users does not accept a place in the org chart', async () => {
+    const errors = await validate(
+      plainToInstance(UpdateUserDto, {
+        organization: { managerId: 'boss' },
+      }),
+      { whitelist: true, forbidNonWhitelisted: true },
+    );
+    expect(errors.map((e) => e.property)).toEqual(['organization']);
   });
 
   it('does not let the home branch be removed from the user', async () => {

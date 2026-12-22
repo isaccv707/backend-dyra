@@ -33,14 +33,14 @@ export class DeviceAssignmentService {
       );
     }
 
-    if (dto.employeeId && dto.locationId) {
+    if (dto.userId && dto.locationId) {
       throw new BadRequestException(
-        'Un equipo no puede asignarse simultáneamente a un empleado y a una ubicación',
+        'Un equipo no puede asignarse simultáneamente a un usuario y a una ubicación',
       );
     }
-    if (!dto.employeeId && !dto.locationId) {
+    if (!dto.userId && !dto.locationId) {
       throw new BadRequestException(
-        'Debe indicar employeeId o locationId; use el endpoint de unassign para liberar el equipo',
+        'Debe indicar userId o locationId; use el endpoint de unassign para liberar el equipo',
       );
     }
     if (device.status !== DeviceStatus.AVAILABLE) {
@@ -49,9 +49,9 @@ export class DeviceAssignmentService {
       );
     }
 
-    if (dto.employeeId) {
-      await this.validation.assertEmployeeInBranch(
-        dto.employeeId,
+    if (dto.userId) {
+      await this.validation.assertUserInBranch(
+        dto.userId,
         device.currentBranchId,
       );
     } else if (dto.locationId) {
@@ -63,10 +63,10 @@ export class DeviceAssignmentService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        if (dto.employeeId) {
-          await this.validation.assertNoDuplicateTypeForEmployee(
+        if (dto.userId) {
+          await this.validation.assertNoDuplicateTypeForUser(
             tx,
-            dto.employeeId,
+            dto.userId,
             device.catalog.type,
             deviceId,
           );
@@ -75,7 +75,7 @@ export class DeviceAssignmentService {
         const updated = await tx.deviceItem.update({
           where: { id: deviceId },
           data: {
-            employeeId: dto.employeeId ?? null,
+            userId: dto.userId ?? null,
             locationId: dto.locationId ?? null,
             status: DeviceStatus.ASSIGNED,
           },
@@ -83,7 +83,7 @@ export class DeviceAssignmentService {
         });
 
         await this.cascadeToAccessories(tx, deviceId, {
-          employeeId: updated.employeeId,
+          userId: updated.userId,
           locationId: updated.locationId,
           status: DeviceStatus.ASSIGNED,
         });
@@ -92,16 +92,16 @@ export class DeviceAssignmentService {
           data: {
             deviceId,
             type: 'ASSIGNMENT',
-            details: dto.employeeId
-              ? `Asignado al empleado ${updated.employee!.name}`
+            details: dto.userId
+              ? `Asignado al usuario ${updated.user!.name}`
               : `Asignado a la ubicación ${updated.location!.name}`,
           },
         });
 
-        if (dto.employeeId) {
+        if (dto.userId) {
           await this.safeguards.triggerSafeguardForAssignment(
             tx,
-            dto.employeeId,
+            dto.userId,
             device.catalog.type,
             user.id,
             dto,
@@ -119,7 +119,7 @@ export class DeviceAssignmentService {
     const device = await this.validation.getDeviceOrThrow(deviceId);
     assertBranchAccess(user, device.currentBranchId);
 
-    if (!device.employeeId && !device.locationId) {
+    if (!device.userId && !device.locationId) {
       throw new BadRequestException('El equipo ya está libre');
     }
 
@@ -128,7 +128,7 @@ export class DeviceAssignmentService {
         const updated = await tx.deviceItem.update({
           where: { id: deviceId },
           data: {
-            employeeId: null,
+            userId: null,
             locationId: null,
             status: DeviceStatus.AVAILABLE,
           },
@@ -136,7 +136,7 @@ export class DeviceAssignmentService {
         });
 
         await this.cascadeToAccessories(tx, deviceId, {
-          employeeId: null,
+          userId: null,
           locationId: null,
           status: DeviceStatus.AVAILABLE,
         });
@@ -167,7 +167,7 @@ export class DeviceAssignmentService {
       );
     }
 
-    const employeeId = device.employeeId;
+    const userId = device.userId;
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -175,7 +175,7 @@ export class DeviceAssignmentService {
           where: { id: deviceId },
           data: {
             mainDeviceId: null,
-            employeeId: null,
+            userId: null,
             locationId: null,
             status: DeviceStatus.AVAILABLE,
           },
@@ -190,10 +190,10 @@ export class DeviceAssignmentService {
           },
         });
 
-        if (employeeId) {
+        if (userId) {
           await this.safeguards.triggerSafeguardForAssignment(
             tx,
-            employeeId,
+            userId,
             device.catalog.type,
             user.id,
             {},
@@ -216,7 +216,7 @@ export class DeviceAssignmentService {
         const updated = await tx.deviceItem.update({
           where: { id: deviceId },
           data: {
-            employeeId: null,
+            userId: null,
             locationId: null,
             status: DeviceStatus.RETIRED_DISPOSED,
             ...(dto.notes && { notes: dto.notes }),
@@ -226,7 +226,7 @@ export class DeviceAssignmentService {
 
         await this.cascadeToAccessories(tx, deviceId, {
           mainDeviceId: null,
-          employeeId: null,
+          userId: null,
           locationId: null,
           status: DeviceStatus.AVAILABLE,
         });
@@ -246,27 +246,27 @@ export class DeviceAssignmentService {
     }
   }
 
-  async releaseAllForEmployee(
+  async releaseAllForUser(
     tx: Prisma.TransactionClient,
-    employeeId: string,
+    userId: string,
     reason: string,
   ) {
     const mainDevices = await tx.deviceItem.findMany({
-      where: { employeeId, mainDeviceId: null },
+      where: { userId, mainDeviceId: null },
     });
 
     for (const device of mainDevices) {
       await tx.deviceItem.update({
         where: { id: device.id },
         data: {
-          employeeId: null,
+          userId: null,
           locationId: null,
           status: DeviceStatus.AVAILABLE,
         },
       });
 
       await this.cascadeToAccessories(tx, device.id, {
-        employeeId: null,
+        userId: null,
         locationId: null,
         status: DeviceStatus.AVAILABLE,
       });

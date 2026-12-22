@@ -87,7 +87,7 @@ export class CreateDeviceItemDto {
   @IsOptional()
   @IsString()
   @IsUUID()
-  employeeId?: string;
+  userId?: string;
 
   @IsOptional()
   @IsString()
