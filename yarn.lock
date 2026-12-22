@@ -1043,19 +1043,19 @@
     "@emnapi/runtime" "^1.4.3"
     "@tybys/wasm-util" "^0.10.0"
 
-"@nestjs/bull-shared@^11.0.5":
-  version "11.0.5"
-  resolved "https://registry.yarnpkg.com/@nestjs/bull-shared/-/bull-shared-11.0.5.tgz#cc953aea9173b678b5ec98a2a6ae85784a3726c8"
-  integrity sha512-QI7GHPk4oePBwszAZn/Kz5hgB79KijB1RDoo+E/BrSt33sHUrvRZXVyO0+knZleyloRYy0LT2VwsqSP/aQvg4Q==
+"@nestjs/bull-shared@^12.0.2":
+  version "12.0.2"
+  resolved "https://registry.yarnpkg.com/@nestjs/bull-shared/-/bull-shared-12.0.2.tgz#805be2203f03f84e0eb758c53a6e60c85b480a82"
+  integrity sha512-Fl06jiCMpdOvnph9K51VUaWRJSTvj9AjnnI1xIxczPK7ZQywr7Umj49XqS/zqxv/4+BwT9wGleKH4WxRrBKkwg==
   dependencies:
     tslib "2.8.1"
 
-"@nestjs/bullmq@^11.0.5":
-  version "11.0.5"
-  resolved "https://registry.yarnpkg.com/@nestjs/bullmq/-/bullmq-11.0.5.tgz#512aaaba2ab81427b20d45e14697e19aea70c68b"
-  integrity sha512-u0VGVc5aER8A+4jEYXDin2rtqIHR8sFL68RUgNDgZslvjdeb1QL4CF+Sr0v4zMXJEfaLSVD606Oq0cryNNCxHg==
+"@nestjs/bullmq@^12.0.2":
+  version "12.0.2"
+  resolved "https://registry.yarnpkg.com/@nestjs/bullmq/-/bullmq-12.0.2.tgz#fabc467c438b63850b6a3803678e220798c9e776"
+  integrity sha512-Gg1MZkiApttoJXClmJBPIyIMtXWzM/qB95IJ7mBLUYAbElA9llsF2NGnH72swKuNEy3c+ZGrbS7uYXjHVwFYOQ==
   dependencies:
-    "@nestjs/bull-shared" "^11.0.5"
+    "@nestjs/bull-shared" "^12.0.2"
     tslib "2.8.1"
 
 "@nestjs/cli@^11.0.0":
