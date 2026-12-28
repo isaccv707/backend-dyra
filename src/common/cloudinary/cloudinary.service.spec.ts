@@ -1,3 +1,4 @@
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { v2 as cloudinary } from 'cloudinary';
 import { CloudinaryService, PUBLIC_IMAGE_FORMATS } from './cloudinary.service';
 
@@ -95,5 +96,33 @@ describe('CloudinaryService private images', () => {
     const { url, expiresAt } = service.getSignedImageUrl('attendance/u/abc');
     expect(url).toContain('/image/download');
     expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
+  });
+});
+
+describe('CloudinaryService.privateImageExists', () => {
+  const explicit = jest.spyOn(cloudinary.uploader, 'explicit');
+  beforeEach(() => jest.spyOn(Logger.prototype, 'error').mockImplementation());
+  afterAll(() => jest.restoreAllMocks());
+
+  it('is true only for an uploaded private image', async () => {
+    const service = new CloudinaryService();
+    explicit.mockResolvedValueOnce({} as never);
+    await expect(service.privateImageExists('a/b')).resolves.toBe(true);
+    expect(explicit).toHaveBeenCalledWith(
+      'a/b',
+      expect.objectContaining({
+        type: 'authenticated',
+        resource_type: 'image',
+      }),
+    );
+    explicit.mockRejectedValueOnce({ http_code: 404 });
+    await expect(service.privateImageExists('a/b')).resolves.toBe(false);
+  });
+
+  it('answers 503 when Cloudinary fails, never "exists"', async () => {
+    explicit.mockRejectedValueOnce({ http_code: 500, message: 'down' });
+    await expect(
+      new CloudinaryService().privateImageExists('a/b'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });

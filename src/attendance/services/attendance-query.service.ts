@@ -38,10 +38,27 @@ import {
   UserTotals,
 } from '../utils/daily-report.util';
 import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
-import { buildWorkSessions, toLocalDate } from '../utils/work-sessions.util';
+import {
+  buildWorkSessions,
+  PunchLike,
+  toLocalDate,
+  WorkSession,
+} from '../utils/work-sessions.util';
 import { AttendanceContextService } from './attendance-context.service';
 
 const SORTABLE_FIELDS = ['recordedAt', 'createdAt', 'user.name'];
+
+/** The range plus one shift on both sides (sessions crossing its edges). */
+const withMargin = (range: ResolvedRange) => ({
+  gte: new Date(range.gte.getTime() - MAX_SHIFT_MS),
+  lt: new Date(range.lt.getTime() + MAX_SHIFT_MS),
+});
+
+/** Every punch of a session. */
+const punchesOf = <T extends PunchLike>(s: WorkSession<T>): T[] =>
+  [s.checkIn, s.checkOut, ...s.breaks.flatMap((b) => [b.start, b.end])].filter(
+    (p): p is T => p !== null,
+  );
 
 /** Read side: lists, own history and per-day summaries. */
 @Injectable()
@@ -107,39 +124,24 @@ export class AttendanceQueryService {
     const now = new Date();
     const branchWhere = userBranchFilter(user, dto.branchId);
 
-    const [records, staff] = await Promise.all([
-      this.fetchForSessions(range, {
+    // The branch picks the people, never their punches: a session may start in
+    // one branch and end in another, and working elsewhere isn't an absence.
+    const [staff, punchers] = await Promise.all([
+      this.findReportStaff(dto, user, range),
+      this.findPunchers(range, {
         ...branchWhere,
         ...(dto.userId && { userId: dto.userId }),
       }),
-      this.listUsers({ branchId: dto.branchId }, user),
     ]);
-
-    const names = new Map<string, string>();
-    for (const s of staff) {
-      if (!dto.userId || s.id === dto.userId) names.set(s.id, s.name);
-    }
-    const byUser = new Map<string, AttendanceRecordWithRelations[]>();
-    for (const record of records) {
-      names.set(record.userId, record.user.name);
-      const list = byUser.get(record.userId) ?? [];
-      list.push(record);
-      byUser.set(record.userId, list);
-    }
-
+    const staffIds = new Set(staff.map((s) => s.id));
+    const names = new Map(
+      [...punchers, ...staff].map((u) => [u.id, u.name] as const),
+    );
     const userIds = [...names.keys()];
-    const [assignments, holidays, approved] = await Promise.all([
+
+    const [records, assignments, approved] = await Promise.all([
+      this.fetchForSessions(range, { userId: { in: userIds } }),
       this.context.findAssignmentsInRange(userIds, range.from, range.to),
-      this.prisma.holiday.findMany({
-        where: {
-          ...branchWhere,
-          date: {
-            gte: dateOnlyToDate(range.from),
-            lte: dateOnlyToDate(range.to),
-          },
-        },
-        select: { branchId: true, date: true },
-      }),
       this.prisma.attendanceRequest.findMany({
         where: {
           userId: { in: userIds },
@@ -151,16 +153,33 @@ export class AttendanceQueryService {
         select: { userId: true, type: true, dateFrom: true, dateTo: true },
       }),
     ]);
+    const byUser = new Map<string, AttendanceRecordWithRelations[]>();
+    for (const record of records) {
+      const list = byUser.get(record.userId) ?? [];
+      list.push(record);
+      byUser.set(record.userId, list);
+    }
+
     const excuses = buildExcuses(approved, range.from, range.to);
-    // Overtime threshold of each schedule's branch (its policy or the default).
+    // Overtime threshold and holidays come from each schedule's branch.
     const scheduleBranchIds = [
       ...new Set(
         assignments.flatMap((a) => (a.schedule ? [a.schedule.branchId] : [])),
       ),
     ];
-    const policies = scheduleBranchIds.length
-      ? await this.context.getPolicies(scheduleBranchIds)
-      : new Map<string, { overtimeThresholdMin: number }>();
+    const [policies, holidays] = await Promise.all([
+      this.context.getPolicies(scheduleBranchIds),
+      this.prisma.holiday.findMany({
+        where: {
+          branchId: { in: scheduleBranchIds },
+          date: {
+            gte: dateOnlyToDate(range.from),
+            lte: dateOnlyToDate(range.to),
+          },
+        },
+        select: { branchId: true, date: true },
+      }),
+    ]);
     const overtimeThresholds = new Map(
       [...policies].map(([id, p]) => [id, p.overtimeThresholdMin]),
     );
@@ -174,17 +193,34 @@ export class AttendanceQueryService {
       assignmentsByUser.set(a.userId, list);
     }
 
+    const scopeIds = dto.branchId
+      ? [dto.branchId]
+      : user.branches.map((b) => b.id);
+    const inScope = (branchId: string) =>
+      scopeIds.length === 0 || scopeIds.includes(branchId);
+
     const dates = eachDate(range.from, range.to);
     const today = toLocalDate(now);
     const days: DailyRow[] = [];
     const users: UserTotals[] = [];
 
     for (const [userId, userName] of names) {
-      const sessions = this.sessionsInRange(byUser.get(userId) ?? [], range);
+      let sessions = this.sessionsInRange(byUser.get(userId) ?? [], range);
+      let userDates = dates;
+      if (!staffIds.has(userId)) {
+        // Visitor (not of the branch): only the days they punched in it.
+        const visited = new Set(
+          sessions
+            .filter((s) => punchesOf(s).some((p) => inScope(p.branchId)))
+            .map((s) => s.date),
+        );
+        sessions = sessions.filter((s) => visited.has(s.date));
+        userDates = dates.filter((d) => visited.has(d));
+      }
       const rows = buildUserDays({
         userId,
         userName,
-        dates,
+        dates: userDates,
         today,
         sessions,
         assignments: assignmentsByUser.get(userId) ?? [],
@@ -253,23 +289,68 @@ export class AttendanceQueryService {
   /** Active users that can punch in the branch (or in the user's branches). */
   async listUsers(dto: AttendanceUsersQueryDto, user: RequestUser) {
     if (dto.branchId) assertBranchAccess(user, dto.branchId);
-    const allowedIds = user.branches.map((b) => b.id);
-
-    const branchWhere: Prisma.UserWhereInput = dto.branchId
-      ? { branches: { some: { id: dto.branchId } } }
-      : allowedIds.length > 0
-        ? { branches: { some: { id: { in: allowedIds } } } }
-        : {};
-
     return this.prisma.user.findMany({
-      where: {
-        isActive: true,
-        ...branchWhere,
-        role: { permissions: { some: { action: 'attendance:check' } } },
-      },
+      where: { isActive: true, ...this.staffWhere(dto.branchId, user) },
       select: { id: true, name: true, email: true },
       orderBy: { name: 'asc' },
     });
+  }
+
+  /** Users that punch, of the branch (or of the actor's branches). */
+  private staffWhere(
+    branchId: string | undefined,
+    user: RequestUser,
+  ): Prisma.UserWhereInput {
+    const ids = branchId ? [branchId] : user.branches.map((b) => b.id);
+    return {
+      ...(ids.length > 0 && { branches: { some: { id: { in: ids } } } }),
+      role: { permissions: { some: { action: 'attendance:check' } } },
+    };
+  }
+
+  /**
+   * Staff of a report: active users plus the ones deactivated since, as long as
+   * they had an assignment in the range (it is closed on deactivation).
+   */
+  private findReportStaff(
+    dto: AttendanceSummaryQueryDto,
+    user: RequestUser,
+    range: ResolvedRange,
+  ) {
+    return this.prisma.user.findMany({
+      where: {
+        ...this.staffWhere(dto.branchId, user),
+        ...(dto.userId && { id: dto.userId }),
+        OR: [
+          { isActive: true },
+          {
+            workAssignments: {
+              some: {
+                effectiveFrom: { lte: dateOnlyToDate(range.to) },
+                OR: [
+                  { effectiveTo: null },
+                  { effectiveTo: { gte: dateOnlyToDate(range.from) } },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      select: { id: true, name: true },
+    });
+  }
+
+  /** Users with a counted punch in the range. */
+  private async findPunchers(
+    range: ResolvedRange,
+    where: Prisma.AttendanceRecordWhereInput,
+  ) {
+    const rows = await this.prisma.attendanceRecord.findMany({
+      where: { ...where, ...COUNTED_RECORD, recordedAt: withMargin(range) },
+      distinct: ['userId'],
+      select: { user: { select: { id: true, name: true } } },
+    });
+    return rows.map((r) => r.user);
   }
 
   /**
@@ -284,10 +365,7 @@ export class AttendanceQueryService {
       where: {
         ...where,
         ...COUNTED_RECORD,
-        recordedAt: {
-          gte: new Date(range.gte.getTime() - MAX_SHIFT_MS),
-          lt: new Date(range.lt.getTime() + MAX_SHIFT_MS),
-        },
+        recordedAt: withMargin(range),
       },
       orderBy: { recordedAt: 'asc' },
       include: ATTENDANCE_RECORD_INCLUDE,

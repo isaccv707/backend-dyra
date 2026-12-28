@@ -35,6 +35,8 @@ describe('UsersService', () => {
     role: { findUnique: jest.Mock };
     $transaction: jest.Mock;
     $executeRaw: jest.Mock;
+    attendanceRecord: { count: jest.Mock };
+    workAssignment: { deleteMany: jest.Mock; updateMany: jest.Mock };
   };
   let orgChart: { placeIn: jest.Mock };
   const originalAdminEmail = process.env.ADMIN_EMAIL;
@@ -79,6 +81,8 @@ describe('UsersService', () => {
           typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
       ),
       $executeRaw: jest.fn().mockResolvedValue(1),
+      attendanceRecord: { count: jest.fn().mockResolvedValue(0) },
+      workAssignment: { deleteMany: jest.fn(), updateMany: jest.fn() },
     };
 
     orgChart = { placeIn: jest.fn() };
@@ -302,6 +306,14 @@ describe('UsersService', () => {
       where: { managerId: 'user-1' },
       data: { managerId: 'boss' },
     };
+
+    it('closes their work assignment, only when deactivated', async () => {
+      prisma.user.findUnique.mockResolvedValue(user());
+      await service.update('user-1', { name: 'Otro' });
+      expect(prisma.workAssignment.updateMany).not.toHaveBeenCalled();
+      await service.update('user-1', { isActive: false });
+      expect(prisma.workAssignment.updateMany).toHaveBeenCalled();
+    });
 
     it('moves up to their manager when deactivated', async () => {
       await service.update('user-1', { isActive: false });

@@ -184,41 +184,46 @@ export class AttendanceRequestsService {
       await this.assertSomethingToJustify(dto.type, user.id, dates.dateFrom);
     }
 
-    const pending = await this.prisma.attendanceRequest.count({
-      where: { userId: user.id, status: AttendanceRequestStatus.PENDING },
-    });
-    if (pending >= MAX_PENDING_REQUESTS) {
-      throw new ConflictException(
-        `Tienes ${MAX_PENDING_REQUESTS} solicitudes pendientes; espera a que se revisen o cancela alguna`,
-      );
-    }
-    await this.assertNoOverlap(dto, dates, user.id);
     if (!(await this.hasReviewer(user.id, dto.branchId))) {
       throw new ConflictException(NO_REVIEWER);
     }
+    if (
+      attachmentPublicId &&
+      !(await this.cloudinary.privateImageExists(attachmentPublicId))
+    ) {
+      throw new BadRequestException(
+        'El archivo no se subió correctamente; adjúntalo de nuevo',
+      );
+    }
 
     try {
-      const created = await this.prisma.attendanceRequest.create({
-        data: {
-          type: dto.type,
-          userId: user.id,
-          branchId: dto.branchId,
-          dateFrom: dateOnlyToDate(dates.dateFrom),
-          dateTo: dateOnlyToDate(dates.dateTo),
-          punchType:
-            dto.type === AttendanceRequestType.PUNCH_CORRECTION
-              ? dto.punchType
-              : null,
-          requestedAt: dates.requestedAt,
-          requestedEndAt: dates.requestedEndAt,
-          targetRecordId:
-            dto.type === AttendanceRequestType.PUNCH_CORRECTION
-              ? (dto.targetRecordId ?? null)
-              : null,
-          reason: dto.reason.trim(),
-          attachmentPublicId,
-        },
-        include: REQUEST_INCLUDE,
+      const created = await this.prisma.$transaction(async (tx) => {
+        // Serializes the user's filings: the checks below must see each other.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`attendance-request:${user.id}`}))`;
+        await this.assertRoomForRequest(tx, user.id, attachmentPublicId);
+        await this.assertNoOverlap(tx, dto, dates, user.id);
+        return tx.attendanceRequest.create({
+          data: {
+            type: dto.type,
+            userId: user.id,
+            branchId: dto.branchId,
+            dateFrom: dateOnlyToDate(dates.dateFrom),
+            dateTo: dateOnlyToDate(dates.dateTo),
+            punchType:
+              dto.type === AttendanceRequestType.PUNCH_CORRECTION
+                ? dto.punchType
+                : null,
+            requestedAt: dates.requestedAt,
+            requestedEndAt: dates.requestedEndAt,
+            targetRecordId:
+              dto.type === AttendanceRequestType.PUNCH_CORRECTION
+                ? (dto.targetRecordId ?? null)
+                : null,
+            reason: dto.reason.trim(),
+            attachmentPublicId,
+          },
+          include: REQUEST_INCLUDE,
+        });
       });
       return toAttendanceRequestResponse(created, user);
     } catch (error) {
@@ -662,7 +667,34 @@ export class AttendanceRequestsService {
     return { dateFrom, dateTo, requestedAt: null, requestedEndAt: null };
   }
 
+  /** Pending limit, and an attachment that no other request used. */
+  private async assertRoomForRequest(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    attachmentPublicId: string | null,
+  ) {
+    const pending = await tx.attendanceRequest.count({
+      where: { userId, status: AttendanceRequestStatus.PENDING },
+    });
+    if (pending >= MAX_PENDING_REQUESTS) {
+      throw new ConflictException(
+        `Tienes ${MAX_PENDING_REQUESTS} solicitudes pendientes; espera a que se revisen o cancela alguna`,
+      );
+    }
+    if (!attachmentPublicId) return;
+    const used = await tx.attendanceRequest.findFirst({
+      where: { userId, attachmentPublicId },
+      select: { id: true },
+    });
+    if (used) {
+      throw new ConflictException(
+        'Ese archivo ya se usó en otra solicitud; adjúntalo de nuevo',
+      );
+    }
+  }
+
   private async assertNoOverlap(
+    tx: Prisma.TransactionClient,
     dto: CreateAttendanceRequestDto,
     dates: ResolvedDates,
     userId: string,
@@ -676,7 +708,7 @@ export class AttendanceRequestsService {
 
     if (dto.type === AttendanceRequestType.PUNCH_CORRECTION) {
       if (!dto.targetRecordId) {
-        const duplicate = await this.prisma.attendanceRequest.findFirst({
+        const duplicate = await tx.attendanceRequest.findFirst({
           where: {
             ...base,
             status: AttendanceRequestStatus.PENDING,
@@ -693,7 +725,7 @@ export class AttendanceRequestsService {
         }
         return;
       }
-      const duplicate = await this.prisma.attendanceRequest.findFirst({
+      const duplicate = await tx.attendanceRequest.findFirst({
         where: {
           userId,
           status: AttendanceRequestStatus.PENDING,
@@ -712,7 +744,7 @@ export class AttendanceRequestsService {
     const where: Prisma.AttendanceRequestWhereInput = isLeave(dto.type)
       ? { ...base, type: { in: [...LEAVE_TYPES] } }
       : { ...base, type: dto.type };
-    const overlap = await this.prisma.attendanceRequest.findFirst({
+    const overlap = await tx.attendanceRequest.findFirst({
       where,
       select: { id: true },
     });

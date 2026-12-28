@@ -18,6 +18,7 @@ import {
 import type { RequestUser } from '../auth/interfaces/request-user.interface';
 import { OrgChartService } from '../org-chart/org-chart.service';
 import { reassignReports } from '../org-chart/utils/org-hierarchy.util';
+import { closeWorkAssignments } from '../attendance/utils/close-assignments.util';
 import { findEquipmentHolders } from './utils/equipment-holder.util';
 
 const USER_SELECT = {
@@ -353,7 +354,10 @@ export class UsersService {
     return user;
   }
 
-  /** Deactivates the user; their team moves up to their own manager. */
+  /**
+   * Deactivates the user; their team moves up to their own manager and their
+   * shift ends (no absences after leaving).
+   */
   async deactivate(
     tx: Prisma.TransactionClient,
     id: string,
@@ -361,6 +365,7 @@ export class UsersService {
   ) {
     await this.assertHoldsNothing(tx, id);
     await reassignReports(tx, id);
+    await closeWorkAssignments(tx, id);
     return tx.user.update({ where: { id }, data, select: USER_SELECT });
   }
 

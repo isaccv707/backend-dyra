@@ -17,6 +17,7 @@ import {
 import { isUUID } from 'class-validator';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
+import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { assertBranchAccess } from 'src/common/utils/branch-access.util';
 import { handleDatabaseErrors } from 'src/common/handle-db-errors';
 import {
@@ -95,6 +96,8 @@ const NO_OPEN_CHECK_IN =
   'Antes de esa hora no tienes una entrada abierta. Si también olvidaste la entrada, solicita la jornada completa (entrada y salida).';
 const SHIFT_OVERLAPS =
   'Ya tienes checadas en ese horario: corrige esas checadas en lugar de solicitar la jornada completa';
+const REJECTED_TARGET =
+  'Un supervisor rechazó esa checada: ya no se puede corregir su hora';
 const MOVE_OUT_OF_ORDER =
   'La nueva hora debe quedar entre la checada anterior y la siguiente del usuario';
 
@@ -123,6 +126,7 @@ export class AttendancePunchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly context: AttendanceContextService,
+    private readonly cloudinary: CloudinaryService,
   ) {}
 
   async getStatus(user: RequestUser) {
@@ -254,6 +258,14 @@ export class AttendancePunchService {
         `La sucursal pide ${evidence.rejected.map((k) => EVIDENCE_LABEL[k]).join(' y ')} en cada checada`,
       );
     }
+    if (
+      photoPublicId &&
+      !(await this.cloudinary.privateImageExists(photoPublicId))
+    ) {
+      throw new BadRequestException(
+        'La foto no se subió correctamente; tómala de nuevo',
+      );
+    }
     const flags: AttendanceFlag[] = [
       ...location.flags,
       ...(evidence.missing.length > 0 ? [AttendanceFlag.MISSING_EVIDENCE] : []),
@@ -262,6 +274,19 @@ export class AttendancePunchService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await this.lockUser(tx, user.id);
+
+        // The id carries the user's prefix, so this lock covers every reuse.
+        if (photoPublicId) {
+          const used = await tx.attendanceRecord.findFirst({
+            where: { userId: user.id, photoPublicId },
+            select: { id: true },
+          });
+          if (used) {
+            throw new ConflictException(
+              'Esa foto ya se usó en otra checada; toma una nueva',
+            );
+          }
+        }
 
         const [last, lastCheckIn] = await Promise.all([
           tx.attendanceRecord.findFirst({
@@ -399,10 +424,14 @@ export class AttendancePunchService {
     const wasRejected = record.status === AttendanceStatus.REJECTED;
 
     if (dto.reject) {
-      return this.prisma.attendanceRecord.update({
-        where: { id },
-        data: { ...review, status: AttendanceStatus.REJECTED },
-        include: ATTENDANCE_RECORD_INCLUDE,
+      // Locked: a correction being approved must see the rejection.
+      return this.prisma.$transaction(async (tx) => {
+        await this.lockUser(tx, record.userId);
+        return tx.attendanceRecord.update({
+          where: { id },
+          data: { ...review, status: AttendanceStatus.REJECTED },
+          include: ATTENDANCE_RECORD_INCLUDE,
+        });
       });
     }
 
@@ -478,10 +507,14 @@ export class AttendancePunchService {
     if (correction.targetRecordId) {
       const record = await db.attendanceRecord.findUnique({
         where: { id: correction.targetRecordId },
-        select: { id: true, userId: true, recordedAt: true },
+        select: { id: true, userId: true, recordedAt: true, status: true },
       });
       if (!record || record.userId !== userId) {
         throw new ConflictException('La checada a corregir ya no existe');
+      }
+      // Only a supervisor restores a rejected punch (see `adjust`).
+      if (record.status === AttendanceStatus.REJECTED) {
+        throw new ConflictException(REJECTED_TARGET);
       }
       const { prev, next } = await this.findNeighbors(
         db,

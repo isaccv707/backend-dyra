@@ -7,6 +7,7 @@ import {
 import { Test } from '@nestjs/testing';
 import { PrismaService } from 'prisma/prisma/prisma.service';
 import type { RequestUser } from 'src/auth/interfaces/request-user.interface';
+import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import {
   AttendancePunchService,
   fitsBetween,
@@ -54,6 +55,7 @@ const PHOTO_ID = `attendance/${'user-1'}/7c9e6679-7425-40de-944b-e07fc1f90ae7`;
 
 describe('AttendancePunchService', () => {
   let service: AttendancePunchService;
+  let cloudinary: { privateImageExists: jest.Mock };
   let context: {
     getPolicy: jest.Mock;
     getPolicies: jest.Mock;
@@ -125,11 +127,14 @@ describe('AttendancePunchService', () => {
       findAssignment: jest.fn().mockResolvedValue(null),
     };
 
+    cloudinary = { privateImageExists: jest.fn().mockResolvedValue(true) };
+
     const moduleRef = await Test.createTestingModule({
       providers: [
         AttendancePunchService,
         { provide: PrismaService, useValue: prisma },
         { provide: AttendanceContextService, useValue: context },
+        { provide: CloudinaryService, useValue: cloudinary },
       ],
     }).compile();
     service = moduleRef.get(AttendancePunchService);
@@ -236,6 +241,28 @@ describe('AttendancePunchService', () => {
         {},
       );
       expect(result).toMatchObject({ photoPublicId: PHOTO_ID });
+    });
+
+    it('rejects a photo that was never uploaded (400)', async () => {
+      cloudinary.privateImageExists.mockResolvedValue(false);
+      await expect(
+        service.punch(punchDto({ photoPublicId: PHOTO_ID }), user, {}),
+      ).rejects.toThrow(BadRequestException);
+      expect(cloudinary.privateImageExists).toHaveBeenCalledWith(PHOTO_ID);
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a photo already used in another punch (409)', async () => {
+      prisma.attendanceRecord.findFirst.mockImplementation(
+        ({ where }: { where: { photoPublicId?: string } }) =>
+          Promise.resolve(
+            where.photoPublicId === PHOTO_ID ? { id: 'old' } : null,
+          ),
+      );
+      await expect(
+        service.punch(punchDto({ photoPublicId: PHOTO_ID }), user, {}),
+      ).rejects.toThrow(/ya se usó/);
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
     });
 
     it('rejects a photo id issued to another user (400)', async () => {
@@ -682,6 +709,32 @@ describe('AttendancePunchService', () => {
       await expect(
         service.assertCorrectionFits(prisma as never, correction),
       ).rejects.toThrow(/solicita la jornada completa/);
+    });
+
+    it('never revives a punch a supervisor rejected (409)', async () => {
+      prisma.attendanceRecord.findUnique.mockResolvedValue({
+        id: RECORD_ID,
+        userId: user.id,
+        recordedAt: new Date(Date.now() - 5 * HOUR),
+        status: 'REJECTED',
+      });
+      await expect(
+        service.applyCorrection(
+          prisma as never,
+          {
+            requestId: 'req-1',
+            userId: user.id,
+            branchId: BRANCH_ID,
+            punchType: 'CHECK_IN',
+            requestedAt: new Date(Date.now() - 6 * HOUR),
+            requestedEndAt: null,
+            targetRecordId: RECORD_ID,
+            reason: 'Hora equivocada',
+          },
+          supervisor,
+        ),
+      ).rejects.toThrow(/rechazó esa checada/);
+      expect(prisma.attendanceRecord.update).not.toHaveBeenCalled();
     });
 
     it('rejects a correction that breaks the sequence (409)', async () => {
