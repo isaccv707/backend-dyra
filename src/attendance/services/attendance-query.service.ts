@@ -34,10 +34,12 @@ import {
   buildUserDays,
   DailyRow,
   eachDate,
+  ReportAssignment,
   totalsOf,
   UserTotals,
 } from '../utils/daily-report.util';
 import { dateOnlyToDate, dateToDateOnly } from '../utils/day-mode.util';
+import { addDays, shiftDayOf } from '../utils/shift-day.util';
 import {
   buildWorkSessions,
   PunchLike,
@@ -48,10 +50,13 @@ import { AttendanceContextService } from './attendance-context.service';
 
 const SORTABLE_FIELDS = ['recordedAt', 'createdAt', 'user.name'];
 
-/** The range plus one shift on both sides (sessions crossing its edges). */
+/**
+ * The range plus the punches of sessions crossing its edges: one shift before,
+ * two after (a late check-in of the last overnight shift, and its check-out).
+ */
 const withMargin = (range: ResolvedRange) => ({
   gte: new Date(range.gte.getTime() - MAX_SHIFT_MS),
-  lt: new Date(range.lt.getTime() + MAX_SHIFT_MS),
+  lt: new Date(range.lt.getTime() + 2 * MAX_SHIFT_MS),
 });
 
 /** Every punch of a session. */
@@ -104,8 +109,15 @@ export class AttendanceQueryService {
 
   async findMine(dto: AttendanceRangeDto, user: RequestUser) {
     const range = resolveRange(dto.from, dto.to);
-    const records = await this.fetchForSessions(range, { userId: user.id });
-    const sessions = this.sessionsInRange(records, range).reverse();
+    const [records, assignments] = await Promise.all([
+      this.fetchForSessions(range, { userId: user.id }),
+      this.findShifts([user.id], range),
+    ]);
+    const sessions = this.sessionsInRange(
+      records,
+      range,
+      assignments,
+    ).reverse();
 
     return {
       from: range.from,
@@ -141,7 +153,7 @@ export class AttendanceQueryService {
 
     const [records, assignments, approved] = await Promise.all([
       this.fetchForSessions(range, { userId: { in: userIds } }),
-      this.context.findAssignmentsInRange(userIds, range.from, range.to),
+      this.findShifts(userIds, range),
       this.prisma.attendanceRequest.findMany({
         where: {
           userId: { in: userIds },
@@ -205,7 +217,11 @@ export class AttendanceQueryService {
     const users: UserTotals[] = [];
 
     for (const [userId, userName] of names) {
-      let sessions = this.sessionsInRange(byUser.get(userId) ?? [], range);
+      let sessions = this.sessionsInRange(
+        byUser.get(userId) ?? [],
+        range,
+        assignmentsByUser.get(userId),
+      );
       let userDates = dates;
       if (!staffIds.has(userId)) {
         // Visitor (not of the branch): only the days they punched in it.
@@ -264,7 +280,7 @@ export class AttendanceQueryService {
     const range = resolveRange(date, date, now);
     const [records, assignments] = await Promise.all([
       this.fetchForSessions(range, { userId }),
-      this.context.findAssignmentsInRange([userId], date, date),
+      this.findShifts([userId], range),
     ]);
     const schedule = assignmentOn(assignments, date)?.schedule ?? null;
     const holiday = schedule
@@ -278,7 +294,7 @@ export class AttendanceQueryService {
       userName: '',
       dates: [date],
       today: toLocalDate(now),
-      sessions: this.sessionsInRange(records, range),
+      sessions: this.sessionsInRange(records, range, assignments, now),
       assignments,
       holidays: new Set(holiday ? [`${schedule!.branchId}|${date}`] : []),
       now,
@@ -372,12 +388,25 @@ export class AttendanceQueryService {
     });
   }
 
+  /** Assignments of the range and the days around it (see shiftDayOf). */
+  private findShifts(userIds: string[], range: ResolvedRange) {
+    return this.context.findAssignmentsInRange(
+      userIds,
+      addDays(range.from, -1),
+      addDays(range.to, 1),
+    );
+  }
+
+  /** Sessions of the range, dated by the shift they belong to. */
   private sessionsInRange(
     records: AttendanceRecordWithRelations[],
     range: ResolvedRange,
+    assignments: ReportAssignment[] = [],
+    now = new Date(),
   ) {
-    return buildWorkSessions(records).filter(
-      (s) => s.date >= range.from && s.date <= range.to,
-    );
+    const today = toLocalDate(now);
+    return buildWorkSessions(records, now)
+      .map((s) => ({ ...s, date: shiftDayOf(s, assignments, today) }))
+      .filter((s) => s.date >= range.from && s.date <= range.to);
   }
 }

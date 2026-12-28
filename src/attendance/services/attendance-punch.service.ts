@@ -96,6 +96,7 @@ const NO_OPEN_CHECK_IN =
   'Antes de esa hora no tienes una entrada abierta. Si también olvidaste la entrada, solicita la jornada completa (entrada y salida).';
 const SHIFT_OVERLAPS =
   'Ya tienes checadas en ese horario: corrige esas checadas en lugar de solicitar la jornada completa';
+const SHIFT_TOO_LONG = `Esa hora queda a más de ${MAX_SHIFT_MS / 3_600_000} horas de la entrada: registra también la entrada que falta`;
 const REJECTED_TARGET =
   'Un supervisor rechazó esa checada: ya no se puede corregir su hora';
 const MOVE_OUT_OF_ORDER =
@@ -367,6 +368,7 @@ export class AttendancePunchService {
             new ConflictException(SEQUENCE_ERROR)
           );
         }
+        await this.assertWithinShift(tx, dto.userId, dto.type, recordedAt);
 
         return tx.attendanceRecord.create({
           data: {
@@ -456,6 +458,12 @@ export class AttendancePunchService {
               'No se puede restaurar: la checada ya no encaja con las entradas, pausas y salidas del usuario',
             );
           }
+          await this.assertWithinShift(
+            tx,
+            record.userId,
+            record.type,
+            recordedAt,
+          );
         } else if (dto.recordedAt) {
           const { prev, next } = await this.findNeighbors(
             tx,
@@ -467,6 +475,12 @@ export class AttendancePunchService {
             (!prev || prev.recordedAt < recordedAt) &&
             (!next || recordedAt < next.recordedAt);
           if (!keepsOrder) throw new ConflictException(MOVE_OUT_OF_ORDER);
+          await this.assertWithinShift(
+            tx,
+            record.userId,
+            record.type,
+            recordedAt,
+          );
         }
 
         const moved = !!dto.recordedAt;
@@ -507,7 +521,13 @@ export class AttendancePunchService {
     if (correction.targetRecordId) {
       const record = await db.attendanceRecord.findUnique({
         where: { id: correction.targetRecordId },
-        select: { id: true, userId: true, recordedAt: true, status: true },
+        select: {
+          id: true,
+          userId: true,
+          type: true,
+          recordedAt: true,
+          status: true,
+        },
       });
       if (!record || record.userId !== userId) {
         throw new ConflictException('La checada a corregir ya no existe');
@@ -526,6 +546,7 @@ export class AttendancePunchService {
         (!prev || prev.recordedAt < requestedAt) &&
         (!next || requestedAt < next.recordedAt);
       if (!keepsOrder) throw new ConflictException(MOVE_OUT_OF_ORDER);
+      await this.assertWithinShift(db, userId, record.type, requestedAt);
       return;
     }
 
@@ -569,6 +590,7 @@ export class AttendancePunchService {
           : SEQUENCE_ERROR,
       );
     }
+    await this.assertWithinShift(db, userId, correction.punchType, requestedAt);
   }
 
   /**
@@ -698,6 +720,33 @@ export class AttendancePunchService {
     return { prev, next };
   }
 
+  /**
+   * A pause or check-out must land within MAX_SHIFT_MS of the check-in that
+   * opened its session; later it could never pair with it (two incomplete
+   * sessions). `fitsBetween` only sees the punch right before.
+   */
+  private async assertWithinShift(
+    db: PrismaService | Prisma.TransactionClient,
+    userId: string,
+    type: AttendanceType,
+    at: Date,
+  ) {
+    if (type === AttendanceType.CHECK_IN) return;
+    const opener = await db.attendanceRecord.findFirst({
+      where: {
+        userId,
+        ...COUNTED_RECORD,
+        type: AttendanceType.CHECK_IN,
+        recordedAt: { lt: at },
+      },
+      orderBy: { recordedAt: 'desc' },
+      select: { recordedAt: true },
+    });
+    if (opener && at.getTime() - opener.recordedAt.getTime() > MAX_SHIFT_MS) {
+      throw new ConflictException(SHIFT_TOO_LONG);
+    }
+  }
+
   private async findActiveBranch(branchId: string) {
     const branch = await this.prisma.branch.findUnique({
       where: { id: branchId },
@@ -786,9 +835,10 @@ export function fitsBetween(
 ): boolean {
   const prevStale =
     !!prev && at.getTime() - prev.recordedAt.getTime() > MAX_SHIFT_MS;
-  const fitsPrev =
-    canFollow(prev?.type, type) ||
-    (prevStale && type === AttendanceType.CHECK_IN);
+  // Past that boundary the session is over: only a new one may start.
+  const fitsPrev = prevStale
+    ? type === AttendanceType.CHECK_IN
+    : canFollow(prev?.type, type);
 
   const nextStale =
     !!next && next.recordedAt.getTime() - at.getTime() > MAX_SHIFT_MS;

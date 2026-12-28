@@ -54,6 +54,7 @@ describe('AttendanceConfigService', () => {
       update: jest.Mock;
     };
     workAssignment: {
+      findFirst: jest.Mock;
       deleteMany: jest.Mock;
       updateMany: jest.Mock;
       create: jest.Mock;
@@ -83,6 +84,7 @@ describe('AttendanceConfigService', () => {
         update: jest.fn(({ data }: { data: unknown }) => Promise.resolve(data)),
       },
       workAssignment: {
+        findFirst: jest.fn().mockResolvedValue(null),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn(({ data }: { data: Record<string, unknown> }) =>
@@ -295,6 +297,36 @@ describe('AttendanceConfigService', () => {
           actorTwoBranches,
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it("never replaces a shift of a branch the actor doesn't manage (403)", async () => {
+      prisma.workAssignment.findFirst.mockResolvedValue({
+        user: { name: 'Ana' },
+      });
+      const change = { workMode: 'REMOTE' as const };
+      await expect(
+        service.setAssignment(TARGET_ID, change, actor),
+      ).rejects.toThrow(/Ana tiene un turno de otra sucursal/);
+      await expect(
+        service.setAssignments({ ...change, userIds: [TARGET_ID] }, actor),
+      ).rejects.toThrow(ForbiddenException);
+      const { where } = prisma.workAssignment.findFirst.mock.calls[0][0];
+      expect(where.schedule).toEqual({ branchId: { notIn: [BRANCH_ID] } });
+      expect(prisma.workAssignment.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.workAssignment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('lets a global actor replace any shift', async () => {
+      prisma.workAssignment.findFirst.mockResolvedValue({
+        user: { name: 'Ana' },
+      });
+      await expect(
+        service.setAssignment(
+          TARGET_ID,
+          { workMode: 'REMOTE' },
+          { ...actor, branches: [] },
+        ),
+      ).resolves.toMatchObject({ workMode: 'REMOTE' });
     });
 
     it('validates every user of a bulk assignment before writing', async () => {

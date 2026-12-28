@@ -12,6 +12,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { IsInstant } from 'src/common/validators/date.validators';
 
 export class PunchAttendanceDto {
   /** CHECK_IN (entrada), BREAK_START/BREAK_END (pausa) o CHECK_OUT (salida). */
@@ -47,6 +48,7 @@ export class PunchAttendanceDto {
   /** Hora del dispositivo (ISO 8601). Solo para detectar relojes desfasados. */
   @IsOptional()
   @IsDateString()
+  @IsInstant()
   clientTimestamp?: string;
 
   /**

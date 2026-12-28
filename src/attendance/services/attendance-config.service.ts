@@ -236,7 +236,7 @@ export class AttendanceConfigService {
     await this.assertCanManageUser(userId, actor, scheduleBranchId);
 
     const created = await this.prisma.$transaction((tx) =>
-      this.applyAssignment(tx, userId, input, actor.id),
+      this.applyAssignment(tx, userId, input, actor),
     );
     return toAssignmentResponse(created);
   }
@@ -253,7 +253,7 @@ export class AttendanceConfigService {
 
     await this.prisma.$transaction(async (tx) => {
       for (const userId of dto.userIds) {
-        await this.applyAssignment(tx, userId, input, actor.id);
+        await this.applyAssignment(tx, userId, input, actor);
       }
     });
     return { updated: dto.userIds.length };
@@ -268,11 +268,12 @@ export class AttendanceConfigService {
     tx: Prisma.TransactionClient,
     userId: string,
     input: NormalizedAssignment,
-    actorId: string,
+    actor: RequestUser,
   ) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`work-assignment:${userId}`}))`;
     const from = input.effectiveFrom;
     const dayBefore = new Date(from.getTime() - DAY_MS);
+    await this.assertCanReplace(tx, userId, from, actor);
 
     await tx.workAssignment.deleteMany({
       where: { userId, effectiveFrom: { gte: from } },
@@ -292,10 +293,36 @@ export class AttendanceConfigService {
         remoteWeekdays: input.remoteWeekdays,
         scheduleId: input.scheduleId,
         effectiveFrom: from,
-        createdById: actorId,
+        createdById: actor.id,
       },
       select: ASSIGNMENT_SELECT,
     });
+  }
+
+  /**
+   * Somebody shared between branches: an actor scoped to one of them can't
+   * end or drop a shift that belongs to a branch they don't manage.
+   */
+  private async assertCanReplace(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    from: Date,
+    actor: RequestUser,
+  ) {
+    if (actor.branches.length === 0) return;
+    const foreign = await tx.workAssignment.findFirst({
+      where: {
+        userId,
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: from } }],
+        schedule: { branchId: { notIn: actor.branches.map((b) => b.id) } },
+      },
+      select: { user: { select: { name: true } } },
+    });
+    if (foreign) {
+      throw new ForbiddenException(
+        `${foreign.user.name} tiene un turno de otra sucursal en esas fechas; solo quien administra esa sucursal puede cambiarlo`,
+      );
+    }
   }
 
   private normalizeAssignment(dto: WorkAssignmentInputDto) {

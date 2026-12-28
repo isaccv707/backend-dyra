@@ -20,6 +20,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { IsRealDate } from 'src/common/validators/date.validators';
 import {
   MAX_BULK_ASSIGNMENT_USERS,
   MAX_OVERTIME_THRESHOLD_MIN,
@@ -164,6 +165,7 @@ export class WorkAssignmentInputDto {
    */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   effectiveFrom?: string;
 }
 
