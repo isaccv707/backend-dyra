@@ -453,7 +453,12 @@ describe('AttendancePunchService', () => {
 
     it('creates a MANUAL punch that fits the sequence', async () => {
       prisma.attendanceRecord.findFirst
-        .mockResolvedValueOnce({ type: 'CHECK_IN', recordedAt: new Date(0) })
+        .mockResolvedValueOnce({
+          type: 'CHECK_IN',
+          recordedAt: new Date(
+            new Date(manual.recordedAt).getTime() - 4 * HOUR,
+          ),
+        })
         .mockResolvedValueOnce(null);
       const result = await service.createManual(manual, supervisor);
       expect(result).toMatchObject({
@@ -654,7 +659,12 @@ describe('AttendancePunchService', () => {
 
     it('creates the forgotten punch linked to the request', async () => {
       prisma.attendanceRecord.findFirst
-        .mockResolvedValueOnce({ type: 'CHECK_IN', recordedAt: new Date(0) })
+        .mockResolvedValueOnce({
+          type: 'CHECK_IN',
+          recordedAt: new Date(
+            new Date(correction.requestedAt).getTime() - 4 * HOUR,
+          ),
+        })
         .mockResolvedValueOnce(null);
       const result = await service.applyCorrection(
         prisma as never,
@@ -709,6 +719,33 @@ describe('AttendancePunchService', () => {
       await expect(
         service.assertCorrectionFits(prisma as never, correction),
       ).rejects.toThrow(/solicita la jornada completa/);
+    });
+
+    it('rejects a check-out over 16 h after its check-in, pauses in between (409)', async () => {
+      const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
+      prisma.attendanceRecord.findFirst.mockImplementation(
+        ({ where }: { where: { type?: string; recordedAt: object } }) =>
+          Promise.resolve(
+            'gt' in where.recordedAt
+              ? null
+              : where.type === 'CHECK_IN'
+                ? { type: 'CHECK_IN', recordedAt: ago(20) }
+                : { type: 'BREAK_END', recordedAt: ago(14) },
+          ),
+      );
+      await expect(
+        service.createManual(
+          {
+            userId: user.id,
+            branchId: BRANCH_ID,
+            type: 'CHECK_OUT',
+            recordedAt: ago(1).toISOString(),
+            reason: 'Olvidó checar',
+          },
+          supervisor,
+        ),
+      ).rejects.toThrow(/más de 16 horas de la entrada/);
+      expect(prisma.attendanceRecord.create).not.toHaveBeenCalled();
     });
 
     it('never revives a punch a supervisor rejected (409)', async () => {
@@ -787,6 +824,12 @@ describe('fitsBetween', () => {
   it('allows a check-in after a forgotten (stale) session', () => {
     expect(fitsBetween(ref('BREAK_START', -20), 'CHECK_IN', at, null)).toBe(
       true,
+    );
+  });
+
+  it('rejects closing a forgotten (stale) session', () => {
+    expect(fitsBetween(ref('CHECK_IN', -24), 'CHECK_OUT', at, null)).toBe(
+      false,
     );
   });
 

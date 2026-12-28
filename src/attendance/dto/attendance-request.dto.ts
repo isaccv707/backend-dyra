@@ -15,6 +15,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { IsRealDate, IsInstant } from 'src/common/validators/date.validators';
 import { PaginatedQueryDto } from 'src/common/dto/paginated-query.dto';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,11 +43,13 @@ export class CreateAttendanceRequestDto {
   /** Primer día (YYYY-MM-DD). No aplica a PUNCH_CORRECTION. */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   dateFrom?: string;
 
   /** Último día (YYYY-MM-DD), solo permisos, vacaciones e incapacidades. */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   dateTo?: string;
 
   @ApiPropertyOptional({ enum: AttendanceType, enumName: 'AttendanceType' })
@@ -57,6 +60,7 @@ export class CreateAttendanceRequestDto {
   /** Hora propuesta de la checada (ISO 8601). */
   @IsOptional()
   @IsDateString()
+  @IsInstant()
   requestedAt?: string;
 
   /**
@@ -65,6 +69,7 @@ export class CreateAttendanceRequestDto {
    */
   @IsOptional()
   @IsDateString()
+  @IsInstant()
   requestedEndAt?: string;
 
   /** Checada propia cuya hora se quiere corregir. */

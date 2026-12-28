@@ -16,6 +16,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { IsRealDate } from 'src/common/validators/date.validators';
 import {
   MAX_SCHEDULE_BREAK_MIN,
   MAX_SCHEDULE_TOLERANCE_MIN,
@@ -110,6 +111,7 @@ export class CreateHolidayDto {
   branchId!: string;
 
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   date!: string;
 
   @IsString()

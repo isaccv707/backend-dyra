@@ -10,6 +10,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { IsInstant } from 'src/common/validators/date.validators';
 
 /** Checada registrada por un supervisor (olvido), sin ubicación. */
 export class CreateManualAttendanceDto {
@@ -25,6 +26,7 @@ export class CreateManualAttendanceDto {
 
   /** Momento real de la entrada/salida (ISO 8601); no puede ser futuro. */
   @IsDateString()
+  @IsInstant()
   recordedAt!: string;
 
   /** Motivo obligatorio (queda en la auditoría). */
@@ -43,6 +45,7 @@ export class CreateManualAttendanceDto {
 export class AdjustAttendanceDto {
   @IsOptional()
   @IsDateString()
+  @IsInstant()
   recordedAt?: string;
 
   @IsOptional()

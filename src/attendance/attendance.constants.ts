@@ -42,6 +42,12 @@ export const MAX_SHIFT_MS = 16 * 60 * 60 * 1000;
  */
 export const MAX_ASSIGNMENT_PAST_DAYS = 31;
 
+/**
+ * How early (ms) somebody may check in for a shift and still count for it:
+ * decides the day of a session around midnight.
+ */
+export const EARLY_ARRIVAL_MS = 2 * 60 * 60 * 1000;
+
 /** Longest date range (days) accepted by summaries and exports. */
 export const MAX_RANGE_DAYS = 93;
 

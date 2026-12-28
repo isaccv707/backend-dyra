@@ -5,6 +5,7 @@ import {
 } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsUUID, Matches } from 'class-validator';
+import { IsRealDate } from 'src/common/validators/date.validators';
 import { PaginatedQueryDto } from 'src/common/dto/paginated-query.dto';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -15,11 +16,13 @@ export class AttendanceRangeDto {
   /** Primer día (YYYY-MM-DD), incluido. */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   from?: string;
 
   /** Último día (YYYY-MM-DD), incluido. */
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   to?: string;
 }
 
@@ -44,10 +47,12 @@ export class FindAttendanceDto extends PaginatedQueryDto {
 
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   from?: string;
 
   @IsOptional()
   @Matches(DATE_ONLY, { message: DATE_ONLY_MESSAGE })
+  @IsRealDate()
   to?: string;
 
   @IsOptional()
