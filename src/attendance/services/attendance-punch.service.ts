@@ -840,12 +840,14 @@ export function fitsBetween(
     ? type === AttendanceType.CHECK_IN
     : canFollow(prev?.type, type);
 
+  // A next punch out of reach of this session belongs to another one, even a
+  // check-out left alone because its check-in was rejected. A pause or
+  // check-out continues the session of `prev`, so it is measured from there.
+  const sessionAt =
+    prev && type !== AttendanceType.CHECK_IN ? prev.recordedAt : at;
   const nextStale =
-    !!next && next.recordedAt.getTime() - at.getTime() > MAX_SHIFT_MS;
-  const fitsNext =
-    !next ||
-    canFollow(type, next.type) ||
-    (nextStale && next.type === AttendanceType.CHECK_IN);
+    !!next && next.recordedAt.getTime() - sessionAt.getTime() > MAX_SHIFT_MS;
+  const fitsNext = !next || nextStale || canFollow(type, next.type);
 
   return fitsPrev && fitsNext;
 }

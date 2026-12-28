@@ -833,6 +833,23 @@ describe('fitsBetween', () => {
     );
   });
 
+  it('closes a session when the next day only kept its check-out', () => {
+    const checkIn = ref('CHECK_IN', -9);
+    expect(fitsBetween(checkIn, 'CHECK_OUT', at, ref('CHECK_OUT', 24))).toBe(
+      true,
+    );
+    // Under 16 h from the check-out, but out of reach of the check-in.
+    expect(fitsBetween(checkIn, 'CHECK_OUT', at, ref('CHECK_OUT', 13))).toBe(
+      true,
+    );
+  });
+
+  it('rejects a second check-out of the same session', () => {
+    expect(
+      fitsBetween(ref('CHECK_IN', -4), 'CHECK_OUT', at, ref('CHECK_OUT', 2)),
+    ).toBe(false);
+  });
+
   it('rejects a pause right before a check-in of the same session', () => {
     expect(
       fitsBetween(ref('CHECK_OUT', -1), 'BREAK_START', at, ref('CHECK_IN', 1)),
