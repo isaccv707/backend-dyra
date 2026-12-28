@@ -91,9 +91,13 @@ describe('AttendanceRequestsService', () => {
     assertCorrectionFits: jest.Mock;
   };
   let query: { evaluateUserDay: jest.Mock };
-  let cloudinary: { getSignedImageUrl: jest.Mock };
+  let cloudinary: {
+    getSignedImageUrl: jest.Mock;
+    privateImageExists: jest.Mock;
+  };
   let prisma: {
     $transaction: jest.Mock;
+    $executeRaw: jest.Mock;
     branch: { findUnique: jest.Mock };
     user: { findUnique: jest.Mock; findFirst: jest.Mock };
     attendanceRecord: { findUnique: jest.Mock };
@@ -114,6 +118,7 @@ describe('AttendanceRequestsService', () => {
         (arg: Promise<unknown>[] | ((tx: unknown) => unknown)) =>
           typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
       ),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       branch: { findUnique: jest.fn().mockResolvedValue({ isActive: true }) },
       user: {
         findUnique: jest
@@ -146,6 +151,7 @@ describe('AttendanceRequestsService', () => {
         .mockResolvedValue({ status: 'ABSENT', earlyLeaveMinutes: 0 }),
     };
     cloudinary = {
+      privateImageExists: jest.fn().mockResolvedValue(true),
       getSignedImageUrl: jest.fn().mockReturnValue({ url: 'u', expiresAt: 0 }),
     };
 
@@ -183,6 +189,30 @@ describe('AttendanceRequestsService', () => {
       await expect(
         service.create(dto({ branchId: OTHER_BRANCH_ID }), user),
       ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('locks the user before checking limits and overlaps', async () => {
+      await service.create(dto(), user);
+      const [lock] = prisma.$executeRaw.mock.invocationCallOrder;
+      const { count, findFirst, create } = prisma.attendanceRequest;
+      for (const check of [count, findFirst, create]) {
+        expect(lock).toBeLessThan(check.mock.invocationCallOrder[0]);
+      }
+    });
+
+    it('rejects an attachment that was never uploaded (400)', async () => {
+      cloudinary.privateImageExists.mockResolvedValue(false);
+      await expect(
+        service.create(dto({ attachmentPublicId: ATTACHMENT }), user),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.attendanceRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an attachment already used in another request (409)', async () => {
+      prisma.attendanceRequest.findFirst.mockResolvedValueOnce({ id: 'old' });
+      await expect(
+        service.create(dto({ attachmentPublicId: ATTACHMENT }), user),
+      ).rejects.toThrow(/ya se usó/);
     });
 
     it("rejects someone else's attachment", async () => {

@@ -1,5 +1,9 @@
 import { randomUUID } from 'crypto';
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { v2 as cloudinary } from 'cloudinary';
 
 export interface SignedDownloadUrl {
@@ -34,6 +38,7 @@ export interface SignedUploadOptions {
 
 @Injectable()
 export class CloudinaryService {
+  private readonly logger = new Logger(CloudinaryService.name);
   private readonly ttlMs = 5 * 60 * 1000;
 
   constructor() {
@@ -116,6 +121,32 @@ export class CloudinaryService {
       resourceType: 'image',
       allowedFormats: PUBLIC_IMAGE_FORMATS,
     };
+  }
+
+  /**
+   * Whether a private (`authenticated`) image was really uploaded. Holding a
+   * well-formed public_id proves nothing: the client may never have used the
+   * signature. Goes through the Upload API (`explicit`), which doesn't spend
+   * the hourly quota of the Admin API. 503 when Cloudinary can't answer.
+   */
+  async privateImageExists(publicId: string): Promise<boolean> {
+    try {
+      await cloudinary.uploader.explicit(publicId, {
+        type: 'authenticated',
+        resource_type: 'image',
+        timeout: 10_000,
+      });
+      return true;
+    } catch (error) {
+      const failure = error as { http_code?: number; message?: string };
+      if (failure?.http_code === 404) return false;
+      this.logger.error(
+        `Image check failed (${failure?.http_code ?? 'no code'}): ${failure?.message ?? 'unknown'}`,
+      );
+      throw new ServiceUnavailableException(
+        'No se pudo verificar la imagen. Intenta de nuevo en unos segundos.',
+      );
+    }
   }
 
   /** Short-lived URL of a private (`authenticated`) image, served as jpg. */
